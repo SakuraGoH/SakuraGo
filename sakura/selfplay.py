@@ -97,7 +97,7 @@ def sample_game_settings(cfg: dict, rng: np.random.Generator) -> dict:
     if hmax >= 2 and rng.random() < hprob:
         handicap = int(rng.integers(2, hmax + 1))
         komi = 0.5
-    handicap_mode = str(sp.get("handicap_mode", "stones")).lower()
+    handicap_mode = str(sp.get("handicap_mode", "pass")).lower()
     points = handicap_points(w, h, handicap) if handicap and handicap_mode != "pass" else []
     return {
         "w": w, "h": h,
