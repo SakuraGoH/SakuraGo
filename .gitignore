@@ -1,0 +1,22 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+data/
+models/
+logs/
+runs/
+runs_smoke.log
+tools/cloud.json
+*.tar.gz
+
+# model/data artifacts
+*.pt
+*.pth
+*.npy
+*.npz
+*.engine
+*.onnx
+*.cache
+TensorRT*/
+trt_shapes/
+

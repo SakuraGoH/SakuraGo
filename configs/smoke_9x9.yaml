@@ -1,0 +1,110 @@
+run:
+  name: smoke
+  seed: 7
+  data_dir: runs/smoke/data
+  model_dir: runs/smoke/models
+  log_dir: runs/smoke/logs
+  device: cpu
+
+board:
+  size: 9
+  width: 9
+  height: 9
+  komi: 7.5
+  max_moves: 162
+
+net:
+  planes: 15
+  globals: 14
+  input_size: 19
+  blocks: 2
+  channels: 32
+  pool_channels: 8
+  head_channels: 8
+  value_channels: 8
+  groups: 4
+  gp_blocks: [1]
+  score_bins: 0
+
+search:
+  full_visits: 24
+  quick_visits: 6
+  full_prob: 0.25
+  c_puct: 1.1
+  c_fpu: 0.2
+  dirichlet_alpha: 0.03
+  dirichlet_weight: 0.25
+  forced_k: 2.0
+  prune_targets: true
+  top_k: 24
+  root_top_k: 32
+  temperature: 0.8
+  temp_final: 0.2
+  temp_halflife: 9.0
+  opening_random_moves: 0
+  tree_reuse: true
+  fpu_root_noise: 0.0
+  fast_cpp: true
+  min_pass_move: 30
+  min_pass_by_size: {"9x9": 30}
+  use_transposition: false
+
+selfplay:
+  games: 6
+  workers: 2
+  nn_servers: 1
+  max_batch: 4
+  batch_timeout_ms: 1.0
+  shard_samples: 1000
+  sgf_games_per_file: 100
+  max_moves: 162
+  board_sizes: {"9x9": 1.0}
+  komi_mean: 7.0
+  komi_std: 1.0
+  komi_extreme_prob: 0.05
+  komi_extreme_std: 10.0
+  ko_rules: {"positional": 0.5, "situational": 0.3, "simple": 0.2}
+  scoring_rules: {"area": 0.85, "territory": 0.15}
+  tax_rules: {"none": 0.8, "seki": 0.1, "all": 0.1}
+  multi_stone_suicide_prob: 0.5
+  button_prob: 0.5
+  friendly_pass_prob: 0.5
+  handicap_prob: 0.0
+  handicap_max: 0
+
+train:
+  batch_size: 8
+  grad_accum: 1
+  lr: 0.001
+  weight_decay: 0.00003
+  warmup_steps: 10
+  steps: 20
+  window_samples: 100000
+  num_workers: 0
+  value_weight: 1.5
+  policy_weight: 1.0
+  opp_policy_weight: 0.15
+  ownership_weight: 1.5
+  score_weight: 0.02
+  score_dist_weight: 0.0
+  clip_grad: 5.0
+  ema_decay: 0.9
+  augment: true
+  log_every: 10
+  ckpt_every: 10
+  max_lr: 0.001
+  min_lr: 0.0001
+
+gate:
+  games: 4
+  visits: 8
+  win_threshold: 0.55
+  workers: 2
+  temperature: 0.5
+  opening_moves: 2
+  board_sizes: {"9x9": 1.0}
+  every: 1
+
+orchestrator:
+  iterations: 1
+  max_hours: 0.2
