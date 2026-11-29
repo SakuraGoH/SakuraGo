@@ -546,6 +546,17 @@ public:
     int root_n() const { return root_->n; }
     Board root_board() const { return root_->board; }
 
+    int root_visits() const { return root_->n; }
+
+    float root_value() const { return root_->n ? (float)(root_->w / root_->n) : 0.0f; }
+
+    int move_visits(int move) const {
+        for (int i = 0; i < (int)root_->moves.size(); ++i) {
+            if ((int)root_->moves[i] == move) return (int)root_->cn[i];
+        }
+        return 0;
+    }
+
     py::tuple debug_features() {
         py::array_t<uint8_t> feat({15, cfg_.input_size, cfg_.input_size});
         auto* p = feat.mutable_data();
@@ -955,6 +966,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
              py::arg("value_ptr") = 0, py::arg("ready_ptr") = 0, py::arg("model_ptr") = 0,
              py::arg("wid") = 0)
         .def("set_model_id", &FastSearch::set_model_id)
+        .def("root_visits", &FastSearch::root_visits)
+        .def("root_value", &FastSearch::root_value)
+        .def("move_visits", &FastSearch::move_visits)
         .def("debug_features", &FastSearch::debug_features)
         .def("run", &FastSearch::run, py::arg("visits"), py::arg("add_noise") = false,
              py::arg("forced") = true, py::call_guard<py::gil_scoped_release>())

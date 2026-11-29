@@ -17,11 +17,11 @@ def _coord(move: int, w: int, area: int) -> str:
 def to_sgf(w: int, h: int, komi: float, moves: list[int], black_setup: list[int],
            ko_rule: int, scoring_rule: int, tax_rule: int, multi_suicide: bool,
            has_button: bool, friendly_pass_ok: bool, diff: float, handicap: int,
-           free_handicap: bool = False) -> str:
+           free_handicap: bool = False, move_meta: list[dict] | None = None) -> str:
     sz = str(w) if w == h else f"{w}:{h}"
     parts = [
         "(;GM[1]FF[4]CA[UTF-8]AP[SakuraGo:0.1]",
-        f"SZ[{sz}]KM[{komi:g}]RU[{'Chinese' if scoring_rule == 0 else 'Japanese'}]",
+        f"SZ[{sz}]KM[{komi:g}]RU[]",
         "PB[Black]PW[White]",
     ]
     if handicap:
@@ -36,8 +36,22 @@ def to_sgf(w: int, h: int, komi: float, moves: list[int], black_setup: list[int]
         + "]"
     )
     color = BLACK if (free_handicap or not handicap) else WHITE
-    for m in moves:
-        parts.append(f";{'B' if color == BLACK else 'W'}[{_coord(m, w, w * h)}]")
+    for i, m in enumerate(moves):
+        mv = f";{'B' if color == BLACK else 'W'}[{_coord(m, w, w * h)}]"
+        if move_meta is not None and i < len(move_meta):
+            md = move_meta[i]
+            tags = [
+                f"BW={float(md.get('bw', 50.0)):.1f}",
+                f"WW={float(md.get('ww', 50.0)):.1f}",
+                f"SC={float(md.get('sc', diff)):+.1f}",
+                f"V={int(md.get('v', 0))}",
+                f"N={int(md.get('n', 0))}",
+                f"W={float(md.get('w', 0.0)):.2f}",
+            ]
+            if md.get("hp"):
+                tags.append("HP=1")
+            mv += "C[" + ";".join(tags) + "]"
+        parts.append(mv)
         color = 1 - color
     if diff > 0:
         parts.append(f"RE[B+{diff:.1f}]")

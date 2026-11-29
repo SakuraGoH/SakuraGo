@@ -74,10 +74,25 @@ def test_sample_settings_ranges():
         assert {gs["w"], gs["h"]} == {9, 13}
         assert gs["handicap"] == 2
         assert gs["komi"] == 0.5
-        assert gs["handicap_mode"] == "pass"
-        assert gs["black_setup"] == []
+        assert gs["handicap_mode"] == "stones"
+        assert len(gs["black_setup"]) == 2
         assert gs["ko_rule"] in (0, 1, 2)
         assert gs["scoring_rule"] in (0, 1)
+
+
+def test_handicap_points_3_3_and_weak_search():
+    pts = handicap_points(19, 19, 9)
+    assert len(set(pts)) == 9
+    assert all(p // 19 in (2, 9, 16) for p in pts)
+    assert all(p % 19 in (2, 9, 16) for p in pts)
+    cfg = load_config()
+    cfg["selfplay"].update(handicap_prob=1.0, handicap_max=9,
+                           handicap_mode="stones",
+                           handicap_search_min=0.125, handicap_search_max=0.25)
+    gs = sample_game_settings(cfg, np.random.default_rng(0))
+    assert 2 <= gs["handicap"] <= 9
+    assert len(gs["black_setup"]) == gs["handicap"]
+    assert 0.125 <= gs["weak_search"] <= 0.25
 
 
 def test_setup_game_and_score():

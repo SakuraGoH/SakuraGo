@@ -300,7 +300,13 @@ class Search:
             return int(root.moves[int(np.argmax(counts))])
         else:
             probs = counts ** (1.0 / max(temperature, 1e-3))
-            probs /= probs.sum()
+        probs = np.asarray(probs, dtype=np.float64)
+        probs = np.clip(probs, 0.0, None)
+        total = probs.sum()
+        if not np.isfinite(total) or total <= 0:
+            probs = np.ones_like(probs)
+            total = probs.sum()
+        probs /= total
         return int(root.moves[self.rng.choice(len(probs), p=probs)])
 
     def sample_raw_policy(self, root: Node, temperature: float = 1.0) -> int:

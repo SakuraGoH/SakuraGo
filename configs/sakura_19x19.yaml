@@ -27,8 +27,8 @@ net:
   score_bins: 201
 
 search:
-  full_visits: 80
-  quick_visits: 20
+  full_visits: 600
+  quick_visits: 100
   full_prob: 0.25
   c_puct: 1.1
   c_fpu: 0.2
@@ -51,10 +51,10 @@ search:
 
 selfplay:
   games: 1000
-  workers: 128
-  nn_servers: 1
-  max_batch: 128
-  batch_timeout_ms: 0.7
+  workers: 32
+  nn_servers: 4
+  max_batch: 16
+  batch_timeout_ms: 1.0
   shard_samples: 4000
   sgf_games_per_file: 100
   max_moves: 722
@@ -70,8 +70,10 @@ selfplay:
   button_prob: 0.5
   friendly_pass_prob: 0.5
   handicap_prob: 0.05
-  handicap_mode: pass
-  handicap_max: 3
+  handicap_mode: stones
+  handicap_search_min: 0.125
+  handicap_search_max: 0.25
+  handicap_max: 9
 
 train:
   batch_size: 64

@@ -25,9 +25,9 @@ b20c256 的 C=256 是 INT8 的收益区间：TensorRT INT8 实测比 FP16 快约
         └──────────────── promote if winrate ≥ threshold ──────────┘
 ```
 
-- **自对弈**：128 个并发对局 worker（每 worker 一局）+ 单 GPU 批量推理服务；batch 约 120；当前每个训练循环 **1000 局**（早期 b6c96 基线为 5000 局）。所有尺寸（含矩形）都走 C++ 搜索。playout-cap randomization（部分手数全搜索、部分手数快速搜索），只有全搜索手数写入训练数据。2026-11-30 起目标模型切到 b20c256，从随机权重重新开始；当前自对弈用 FP16，TensorRT INT8 engine 已构建并完成 benchmark。
-- **KataGo 式域随机化**：每局随机棋盘尺寸（`9x9/9x13/13x9/13x13/19x19/19x9` 等，最小 9×9）、贴目（N(7,1)，5% 用 σ=10 的极端贴目，四舍五入到 0.5）、ko 规则（simple/positional/situational）、数子规则（area/territory）、征税（none/seki/all）、多子自杀、button go、friendlyPassOk；5% 让子棋（2–3 子，贴目 0.5，自由落子：白方连续虚拟 pass，黑方连续走 N 手）。规则/贴目信息进入网络 14 维全局特征。
-- **SGF 存档**：每 100 局合并写入一个 SGF collection（`data/sgfs/itXXXXX/part_XXXXX.sgf`），含 `SZ/KM/HA/AB/RU/RE` 与规则注释；避免 5000 个小文件导致文件系统卡顿。
+- **自对弈**：**32 个并发对局 worker** + 4 个 NN server（每个 8 局、batch 上限 16）+ FP16 CUDA Graph；当前每个训练循环 **1000 局**（早期 b6c96 基线为 5000 局）。搜索采用 KataGo 风格 **100 quick / 600 full**（25% full）。所有尺寸（含矩形）都走 C++ 搜索；只有 full-search 手数写入训练数据。2026-11-30 起目标模型为 b20c256，从随机权重重新开始；当前 self-play 用 FP16，TensorRT INT8 engine 已构建并完成 benchmark。
+- **KataGo 式域随机化**：每局随机棋盘尺寸（`9x9/9x13/13x9/13x13/19x19/19x9` 等，最小 9×9）、贴目（N(7,1)，5% 用 σ=10 的极端贴目，四舍五入到 0.5）、ko 规则（simple/positional/situational）、数子规则（area/territory）、征税（none/seki/all）、多子自杀、button go、friendlyPassOk；5% 让子棋（2–9 子，贴目 0.5，固定 3-3 点而非星位）。被让子方（黑）只搜索 1/8–1/4，模拟较弱对手。规则/贴目信息进入网络 14 维全局特征。
+- **SGF 存档**：每 100 局合并写入一个 SGF collection（`data/sgfs/itXXXXX/part_XXXXX.sgf`）；`RU[]` 留空，规则由根节点 `C[...]` 的随机组合决定；每一手都带 `C[BW=...;WW=...;SC=...;V=...;N=...;W=...]` 标签（黑白胜率、终局目差、该手访问数、根访问数、学习权重）。
 - **数据落盘**：每个 shard 保存定长 `.npy` 文件（特征、稀疏策略、价值、归属、目差、元数据），支持 mmap 随机读取。
 - **Shuffle**：按最近样本窗口建立索引，`RandomSampler(replacement=True)` 均匀采样；窗口外旧数据自动清理。
 - **训练**：PyTorch，AdamW，warmup，policy/value/ownership/score/opponent-policy 多任务损失；FP16 混合精度（autocast + GradScaler，FP32 master weights），EMA，checkpoint 中 best/candidate 以 FP16 保存。
@@ -57,7 +57,7 @@ b20c256 的 C=256 是 INT8 的收益区间：TensorRT INT8 实测比 FP16 快约
 | PUCT + FPU reduction | 未访问子节点用 `Q(parent) − c_FPU·√ΣP_explored`，避免高估 |
 | Forced playouts | 根节点对已访问子节点保证 `√(k·P·N)` 次强制访问，避免噪声好手被埋没 |
 | Policy target pruning | 生成训练策略前扣除强制访问带来的额外 playouts，解耦探索与目标 |
-| Playout cap randomization | 25% 手数 full search（初始 100–160 visits），其余 quick search（30–40） |
+| Playout cap randomization | 25% 手数 full search（600 visits），其余 quick search（100） |
 | Top-K expansion | 每节点只展开策略先验最高的 K 手（默认 48，根 64），分支从 362 降到 48 |
 | Tree reuse | 落子后复用子树，下一手继续搜索 |
 | Dirichlet noise | 根节点 0.75/0.25 混合，α 随合法点数缩放 |
@@ -89,7 +89,7 @@ C++ 置换表（节点合并）在 200 visits 下约 47.0ms vs 39.3ms（约 20% 
 ### 规则与网络
 
 - 支持矩形棋盘的 Tromp-Taylor/area 与 territory 数子；贴目随机；ko 规则 simple/positional/situational；多子自杀（单子自杀始终禁手）；`taxRule=NONE/SEKI/ALL`（SEKI 当前按 NONE 计分，ALL 对每个棋块征 2 目）；button go（area 下第一次 pass 得 0.5 且不结束）；`friendlyPassOk` 近似实现为“有棋块仅剩 1 气时禁止 pass，除非棋盘无合法落子”。
-- 让子棋：`handicap_mode: pass`。不预放固定星位；黑方从空盘开始连续走 N 手，白方在每手之间做一次“虚拟 pass”（不触发 button、不计入两次 pass 终局、不产生训练样本），随后白方正常行棋。贴目 0.5；SGF 写 `HA[N]` 但不写 `AB`，并标注 `freeHandicap=pass`。
+- 让子棋：`handicap_mode: stones`，固定 3-3 点（19 路上是 3-3，不是 4-4 星位），最多 9 子；黑方是被让子方，搜索量为正常的 1/8–1/4；贴目 0.5，白先。SGF 写 `HA[N]` 和 `AB[...]`。
 - 输入 15 个平面：棋盘掩码（矩形取左上 w×h）、己方/对方棋子、1/2/3 气棋子、劫点、最近 8 手 one-hot；14 个全局特征（贴目、宽、手数、连续 pass、ko one-hot、多子自杀、贴目奇偶、高、territory、tax seki/all、button、friendlyPass）。
 - 网络：5×5 输入卷积 → 6 个 pre-activation 残差块（第 2、4 块带 global pooling bias）→ policy head（362 手 + 对手策略辅助头）与 value head（胜/负/和、标量目差、201-bin score belief、361 归属）。
 - 损失：policy CE + 0.15·opponent policy CE + 1.5·value CE + 1.5·ownership MSE + 0.02·score Huber + 0.02·score belief（CE+CDF）。训练启用 8 重（正方形）/4 重（矩形）对称增强。
@@ -265,9 +265,10 @@ tools/            # 论文提取、调试脚本（cloud.json 不入库）
 
 ```
 runs/sakura19/data/sgfs/it00000/part_00000.sgf
-(;GM[1]FF[4]...SZ[9:13]KM[0.5]RU[Chinese]HA[2]
- C[ko=simple;scoring=area;tax=none;multiSuicide=1;button=1;friendlyPass=1;freeHandicap=pass;placements=2]
- ;B[cc];W[];B[qc];W[...];...;RE[B+3.5])
+(;GM[1]FF[4]...SZ[9:13]KM[0.5]RU[]HA[2]AB[cc][qc]
+ C[ko=simple;scoring=area;tax=none;multiSuicide=1;button=1;friendlyPass=1]
+ ;W[er]C[BW=52.5;WW=47.5;SC=+3.5;V=410;N=600;W=1.00]
+ ;B[cf]C[BW=51.8;WW=48.2;SC=+3.5;V=95;N=100;W=0.00]...;RE[B+3.5])
 (;GM[1]FF[4]...SZ[19]...)
 ```
 
@@ -288,7 +289,9 @@ multi_stone_suicide_prob: 0.5
 button_prob: 0.5
 friendly_pass_prob: 0.5
 handicap_prob: 0.05
-handicap_mode: pass
+handicap_mode: stones
+handicap_search_min: 0.125
+handicap_search_max: 0.25
 handicap_max: 3
 ```
 
@@ -307,12 +310,14 @@ params       24,146,162
 推理目标     TensorRT INT8（C=256，1.37–1.41× vs FP16）
 当前自对弈   FP16 PyTorch（INT8 engine 待接入 server）
 训练 batch   64
-自对弈       1000 局/轮，80/20 playout cap
+自对弈       32 workers / 4 NN servers / max_batch 16
+搜索         25% full 600 visits，75% quick 100 visits
+局数         1000 局/轮
 数据          data/sgfs 为 SGF collection；shard 在数据盘
 状态          iteration 0 进行中
 ```
 
-b20c256 FP16 自对弈 GPU 约 94% 利用率、~3.2–3.5k evals/s；单轮 1000 局约需 1–2 小时。TensorRT INT8 engine 已构建并通过精度/吞吐验证，但当前 self-play 仍用 FP16 生成数据。当前不宣称棋力结果，等门控晋升后再更新。
+当前 4 个 NN server 进程共享 GPU；b20c256 端到端约 2k evals/s，单轮 1000 局需要数小时。TensorRT INT8 engine 已构建并通过精度/吞吐验证，但当前 self-play 仍用 FP16 生成数据。
 
 ### 6.1 9×9 课程学习（历史）
 
@@ -351,11 +356,11 @@ b20c256 FP16 自对弈 GPU 约 94% 利用率、~3.2–3.5k evals/s；单轮 1000
 | 征税 | none 80% / seki 10% / all 10% |
 | 自杀 | 多子自杀 50%；单子自杀始终非法 |
 | button / friendlyPass | 各 50% |
-| 让子 | 5%，2–3 子，贴目 0.5，自由放置（白方虚拟 pass） |
+| 让子 | 5%，2–9 子，贴目 0.5，固定 3-3 点；黑方搜索 ×1/8–1/4 |
 | SGF | `runs/sakura19/data/sgfs/it00000/part_*.sgf`，每个文件 100 局 |
 | 每轮 | 5000 局自对弈 + 3000 步训练 + 100 局多尺寸门控 |
 
-实际 SGF 中可观察到 `SZ[9:13]`、`SZ[13:9]`、`KM[0.5..14.5]`、`HA[2]` + `freeHandicap=pass`（让子局无 `AB`），以及 ko/scoring/tax/multiSuicide/button/friendlyPass 组合。
+实际 SGF 中可观察到 `SZ[9:13]`、`SZ[13:9]`、`KM[0.5..14.5]`、`HA[2]AB[...]`（固定 3-3 让子），以及 ko/scoring/tax/multiSuicide/button/friendlyPass 组合和每一手的 `BW/WW/SC/V/N/W` 标签。
 
 SGF 可用规则引擎回放校验（对已保存棋谱抽样验证：全部合法，`RE` 与数子结果一致）：
 

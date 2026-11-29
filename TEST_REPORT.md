@@ -24,7 +24,7 @@ python -m pytest tests -q
 结果：
 
 ```text
-43 passed in 9.2s
+45 passed in 9.5s
 ```
 
 覆盖：
@@ -118,10 +118,10 @@ score MAE         0.185
 | 参数 | 24,146,162 |
 | 初始化 | 随机 |
 | 训练 batch | 64 |
-| 自对弈 | 1000 局/轮，80/20 cap |
+| 自对弈 | 32 workers / 4 servers / batch16 |
 | 状态 | iteration 0 运行中 |
 
-b20c256 FP16 自对弈约 3.2–3.5k evals/s，GPU 94%；单轮 1000 局约 1–2 小时。TensorRT INT8 engine 已构建（C=256 预计 1.37–1.41×），但当前 self-play 仍用 FP16 生成数据。当前没有 b20c256 的门控/棋力结论。
+b20c256；搜索 25% full 600 visits / 75% quick 100 visits；4 server 端到端约 2k evals/s；单轮 1000 局需要数小时。TensorRT INT8 engine 已构建（C=256 预计 1.37–1.41×），但当前 self-play 仍用 FP16 生成数据。当前没有 b20c256 的门控/棋力结论。
 
 ## 7. 复现命令
 

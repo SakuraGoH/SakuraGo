@@ -154,6 +154,15 @@ class FastSearcher:
     def policy_target(self, root=None):
         return self.fs.policy_target()
 
+    def root_visits(self) -> int:
+        return int(self.fs.root_visits())
+
+    def root_value(self) -> float:
+        return float(self.fs.root_value())
+
+    def move_visits(self, move: int) -> int:
+        return int(self.fs.move_visits(int(move)))
+
     def select_move(self, root_or_temp: float, temperature: float | None = None) -> int:
         if temperature is None:
             temperature = float(root_or_temp)

@@ -45,6 +45,8 @@ def _parse_size(key: str) -> tuple[int, int]:
 
 
 def handicap_points(w: int, h: int, count: int) -> list[int]:
+    # Fixed free-placement classic points. On 19x19 these are 3-3 points
+    # (1-indexed 3,3 / 17,3 / ...), not 4-4 star points.
     cand = [
         (2, 2), (w - 3, 2), (2, h - 3), (w - 3, h - 3),
         (2, h // 2), (w - 3, h // 2), (w // 2, 2), (w // 2, h - 3),
@@ -97,7 +99,12 @@ def sample_game_settings(cfg: dict, rng: np.random.Generator) -> dict:
     if hmax >= 2 and rng.random() < hprob:
         handicap = int(rng.integers(2, hmax + 1))
         komi = 0.5
-    handicap_mode = str(sp.get("handicap_mode", "pass")).lower()
+    handicap_mode = str(sp.get("handicap_mode", "stones")).lower()
+    weak_search = 1.0
+    if handicap and handicap_mode == "stones":
+        lo = float(sp.get("handicap_search_min", 0.125))
+        hi = float(sp.get("handicap_search_max", 0.25))
+        weak_search = float(rng.uniform(min(lo, hi), max(lo, hi)))
     points = handicap_points(w, h, handicap) if handicap and handicap_mode != "pass" else []
     return {
         "w": w, "h": h,
@@ -111,6 +118,7 @@ def sample_game_settings(cfg: dict, rng: np.random.Generator) -> dict:
         "friendly_pass_ok": friendly,
         "handicap": handicap,
         "handicap_mode": handicap_mode,
+        "weak_search": weak_search,
         "black_setup": points,
         "min_pass": min_pass_for(cfg, w, h),
     }
@@ -124,6 +132,12 @@ def game_cfg(cfg: dict, gs: dict) -> dict:
     )
     g["search"] = dict(cfg["search"], min_pass_move=gs["min_pass"])
     return g
+
+
+def _winrates(q: float, player: int) -> tuple[float, float]:
+    q = max(-1.0, min(1.0, float(q)))
+    black = (q + 1.0) / 2.0 if player == BLACK else (1.0 - q) / 2.0
+    return black * 100.0, (1.0 - black) * 100.0
 
 
 def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared=None, wid: int = 0) -> tuple[dict | None, dict, str]:
@@ -147,6 +161,7 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
         searcher = Search(ev, gcfg, rng)
     root: Node | None = None
     samples: list[dict] = []
+    move_meta: list[dict] = []
     opening = int(sc.get("opening_random_moves", 0))
     full_prob = float(sc["full_prob"])
     move_num = 0
@@ -157,6 +172,8 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
         # placement moves. The last Black move leaves White to move normally.
         if handicap_black_left > 0 and game.board.player == WHITE:
             game.handicap_pass()
+            move_meta.append({"bw": 50.0, "ww": 50.0, "v": 0, "n": 0,
+                              "w": 0.0, "hp": True})
             move_num += 1
             if use_fast:
                 searcher = FastSearcher(game.board, ev, gcfg,
@@ -181,15 +198,43 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
                     move = int(rng.choice(options))
         else:
             visits = int(sc["full_visits"] if full else sc["quick_visits"])
+            if gs["handicap"] and gs.get("handicap_mode") == "stones" and mover == BLACK:
+                visits = max(1, int(round(visits * float(gs.get("weak_search", 1.0)))))
             searcher.run(root, visits, add_noise=full, forced=full)
             target = searcher.policy_target(root) if full else None
             move = searcher.select_move(root, temperature_at(gcfg, move_num, w))
+
+        q = 0.0
+        root_n = 0
+        move_n = 0
+        if not is_opening:
+            if use_fast:
+                q = searcher.root_value()
+                root_n = searcher.root_visits()
+                move_n = searcher.move_visits(move)
+            else:
+                q = root.q if root is not None else 0.0
+                root_n = root.n if root is not None else 0
+                if root is not None:
+                    hit = np.nonzero(root.moves == move)[0]
+                    if len(hit):
+                        move_n = int(root.cn[int(hit[0])])
 
         if handicap_black_left > 0 and mover == BLACK and move == board.pass_move:
             options = [m for m in game.legal_moves() if m != board.pass_move]
             if options:
                 move = int(rng.choice(options))
                 target = None
+                move_n = 0
+
+        bw, ww = _winrates(q, mover)
+        weight = 1.0 if (full and target is not None) else 0.0
+        if gs["handicap"] and gs.get("handicap_mode") == "stones" and mover == BLACK:
+            weight *= float(gs.get("weak_search", 1.0))
+        move_meta.append({
+            "bw": bw, "ww": ww, "v": int(move_n), "n": int(root_n),
+            "w": weight, "hp": False,
+        })
 
         if full and target is not None:
             feat, glob = encode(board, komi, int(cfg["net"]["input_size"]))
@@ -250,6 +295,8 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
         move_num += 1
 
     diff, own = game.score()
+    for m in move_meta:
+        m["sc"] = diff
     black_won = 1.0 if diff > 0 else (-1.0 if diff < 0 else 0.0)
     own_grid = own.reshape(h, w)
     for s in samples:
@@ -267,7 +314,7 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
         w, h, komi, game.moves, list(game.black_setup), gs["ko_rule"],
         gs["scoring_rule"], gs["tax_rule"], gs["multi_stone_suicide"],
         gs["has_button"], gs["friendly_pass_ok"], diff, gs["handicap"],
-        gs.get("handicap_mode") == "pass",
+        gs.get("handicap_mode") == "pass", move_meta,
     )
     stats = {
         "game": gid,
