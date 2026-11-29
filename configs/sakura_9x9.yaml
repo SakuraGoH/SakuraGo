@@ -70,6 +70,7 @@ selfplay:
   button_prob: 0.5
   friendly_pass_prob: 0.5
   handicap_prob: 0.05
+  handicap_mode: pass
   handicap_max: 3
 
 train:

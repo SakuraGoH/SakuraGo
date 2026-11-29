@@ -456,6 +456,24 @@ class Game:
         self.black_setup = tuple(black_points)
         self.positions = {self._key(b)}
 
+    def handicap_pass(self) -> bool:
+        """Virtual pass by White during free-handicap placement.
+
+        It hands the turn back to Black without ending the game, without
+        triggering button, and without counting toward the two-pass terminal.
+        """
+        if self.board.player != WHITE:
+            return False
+        b = self.board._copy()
+        b.player = BLACK
+        b.ko = -1
+        b.passes = 0
+        b.move_count += 1
+        b.last_moves = (b.last_moves + (b.pass_move,))[-8:]
+        self.board = b
+        self.moves.append(b.pass_move)
+        return True
+
     def play(self, move: int) -> bool:
         nb = self.board.play(move)
         if nb is None:

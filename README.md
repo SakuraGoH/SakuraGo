@@ -26,7 +26,7 @@ b20c256 的 C=256 是 INT8 的收益区间：TensorRT INT8 实测比 FP16 快约
 ```
 
 - **自对弈**：128 个并发对局 worker（每 worker 一局）+ 单 GPU 批量推理服务；batch 约 120；当前每个训练循环 **1000 局**（早期 b6c96 基线为 5000 局）。所有尺寸（含矩形）都走 C++ 搜索。playout-cap randomization（部分手数全搜索、部分手数快速搜索），只有全搜索手数写入训练数据。2026-11-30 起目标模型切到 b20c256，从随机权重重新开始；当前自对弈用 FP16，TensorRT INT8 engine 已构建并完成 benchmark。
-- **KataGo 式域随机化**：每局随机棋盘尺寸（`9x9/9x13/13x9/13x13/19x19/19x9` 等，最小 9×9）、贴目（N(7,1)，5% 用 σ=10 的极端贴目，四舍五入到 0.5）、ko 规则（simple/positional/situational）、数子规则（area/territory）、征税（none/seki/all）、多子自杀、button go、friendlyPassOk；5% 让子棋（2–3 子，贴目 0.5，白先）。规则/贴目信息进入网络 14 维全局特征。
+- **KataGo 式域随机化**：每局随机棋盘尺寸（`9x9/9x13/13x9/13x13/19x19/19x9` 等，最小 9×9）、贴目（N(7,1)，5% 用 σ=10 的极端贴目，四舍五入到 0.5）、ko 规则（simple/positional/situational）、数子规则（area/territory）、征税（none/seki/all）、多子自杀、button go、friendlyPassOk；5% 让子棋（2–3 子，贴目 0.5，自由落子：白方连续虚拟 pass，黑方连续走 N 手）。规则/贴目信息进入网络 14 维全局特征。
 - **SGF 存档**：每 100 局合并写入一个 SGF collection（`data/sgfs/itXXXXX/part_XXXXX.sgf`），含 `SZ/KM/HA/AB/RU/RE` 与规则注释；避免 5000 个小文件导致文件系统卡顿。
 - **数据落盘**：每个 shard 保存定长 `.npy` 文件（特征、稀疏策略、价值、归属、目差、元数据），支持 mmap 随机读取。
 - **Shuffle**：按最近样本窗口建立索引，`RandomSampler(replacement=True)` 均匀采样；窗口外旧数据自动清理。
@@ -89,7 +89,7 @@ C++ 置换表（节点合并）在 200 visits 下约 47.0ms vs 39.3ms（约 20% 
 ### 规则与网络
 
 - 支持矩形棋盘的 Tromp-Taylor/area 与 territory 数子；贴目随机；ko 规则 simple/positional/situational；多子自杀（单子自杀始终禁手）；`taxRule=NONE/SEKI/ALL`（SEKI 当前按 NONE 计分，ALL 对每个棋块征 2 目）；button go（area 下第一次 pass 得 0.5 且不结束）；`friendlyPassOk` 近似实现为“有棋块仅剩 1 气时禁止 pass，除非棋盘无合法落子”。
-- 让子棋：随机 2–3 子放在星位附近，贴目 0.5，白先。
+- 让子棋：`handicap_mode: pass`。不预放固定星位；黑方从空盘开始连续走 N 手，白方在每手之间做一次“虚拟 pass”（不触发 button、不计入两次 pass 终局、不产生训练样本），随后白方正常行棋。贴目 0.5；SGF 写 `HA[N]` 但不写 `AB`，并标注 `freeHandicap=pass`。
 - 输入 15 个平面：棋盘掩码（矩形取左上 w×h）、己方/对方棋子、1/2/3 气棋子、劫点、最近 8 手 one-hot；14 个全局特征（贴目、宽、手数、连续 pass、ko one-hot、多子自杀、贴目奇偶、高、territory、tax seki/all、button、friendlyPass）。
 - 网络：5×5 输入卷积 → 6 个 pre-activation 残差块（第 2、4 块带 global pooling bias）→ policy head（362 手 + 对手策略辅助头）与 value head（胜/负/和、标量目差、201-bin score belief、361 归属）。
 - 损失：policy CE + 0.15·opponent policy CE + 1.5·value CE + 1.5·ownership MSE + 0.02·score Huber + 0.02·score belief（CE+CDF）。训练启用 8 重（正方形）/4 重（矩形）对称增强。
@@ -265,9 +265,9 @@ tools/            # 论文提取、调试脚本（cloud.json 不入库）
 
 ```
 runs/sakura19/data/sgfs/it00000/part_00000.sgf
-(;GM[1]FF[4]...SZ[9:13]KM[0.5]RU[Chinese]HA[2]AB[cc][qc]
- C[ko=simple;scoring=area;tax=none;multiSuicide=1;button=1;friendlyPass=1]
- ;W[er];B[cf];...;RE[B+3.5])
+(;GM[1]FF[4]...SZ[9:13]KM[0.5]RU[Chinese]HA[2]
+ C[ko=simple;scoring=area;tax=none;multiSuicide=1;button=1;friendlyPass=1;freeHandicap=pass;placements=2]
+ ;B[cc];W[];B[qc];W[...];...;RE[B+3.5])
 (;GM[1]FF[4]...SZ[19]...)
 ```
 
@@ -288,6 +288,7 @@ multi_stone_suicide_prob: 0.5
 button_prob: 0.5
 friendly_pass_prob: 0.5
 handicap_prob: 0.05
+handicap_mode: pass
 handicap_max: 3
 ```
 
@@ -350,11 +351,11 @@ b20c256 FP16 自对弈 GPU 约 94% 利用率、~3.2–3.5k evals/s；单轮 1000
 | 征税 | none 80% / seki 10% / all 10% |
 | 自杀 | 多子自杀 50%；单子自杀始终非法 |
 | button / friendlyPass | 各 50% |
-| 让子 | 5%，2–3 子，贴目 0.5 |
+| 让子 | 5%，2–3 子，贴目 0.5，自由放置（白方虚拟 pass） |
 | SGF | `runs/sakura19/data/sgfs/it00000/part_*.sgf`，每个文件 100 局 |
 | 每轮 | 5000 局自对弈 + 3000 步训练 + 100 局多尺寸门控 |
 
-实际 SGF 中可观察到 `SZ[9:13]`、`SZ[13:9]`、`KM[0.5..14.5]`、`HA[2]AB[...]`，以及 ko/scoring/tax/multiSuicide/button/friendlyPass 组合。
+实际 SGF 中可观察到 `SZ[9:13]`、`SZ[13:9]`、`KM[0.5..14.5]`、`HA[2]` + `freeHandicap=pass`（让子局无 `AB`），以及 ko/scoring/tax/multiSuicide/button/friendlyPass 组合。
 
 SGF 可用规则引擎回放校验（对已保存棋谱抽样验证：全部合法，`RE` 与数子结果一致）：
 

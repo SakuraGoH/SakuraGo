@@ -24,6 +24,26 @@ def test_rectangular_board():
     assert g[1] == 9 / 19 and g[8] == 13 / 19
 
 
+def test_free_handicap_virtual_passes():
+    g = Game(9, 9, komi=0.5, has_button=True, friendly_pass_ok=False)
+    assert g.board.player == BLACK
+    assert g.play(idx(9, 2, 2))
+    assert g.handicap_pass()
+    assert g.board.player == BLACK
+    assert not g.board.button_used
+    assert g.board.passes == 0
+    assert g.play(idx(9, 6, 6))
+    assert g.board.player == WHITE
+    assert g.board.passes == 0
+    diff, _ = g.score()
+    sgf = to_sgf(9, 9, 0.5, g.moves, [], 0, 0, 0, False, True, False, diff, 2, True)
+    assert "HA[2]" in sgf
+    assert "AB" not in sgf
+    assert "freeHandicap=pass" in sgf
+    ok, msg = validate_sgf(sgf)
+    assert ok, msg
+
+
 def test_rectangular_sgf_roundtrip():
     g = Game(9, 13, komi=7.5, max_moves=234)
     for m in (idx(9, 2, 2), idx(9, 3, 3), idx(9, 4, 4)):

@@ -97,7 +97,8 @@ def sample_game_settings(cfg: dict, rng: np.random.Generator) -> dict:
     if hmax >= 2 and rng.random() < hprob:
         handicap = int(rng.integers(2, hmax + 1))
         komi = 0.5
-    points = handicap_points(w, h, handicap) if handicap else []
+    handicap_mode = str(sp.get("handicap_mode", "stones")).lower()
+    points = handicap_points(w, h, handicap) if handicap and handicap_mode != "pass" else []
     return {
         "w": w, "h": h,
         "komi": komi,
@@ -109,6 +110,7 @@ def sample_game_settings(cfg: dict, rng: np.random.Generator) -> dict:
         "has_button": has_button,
         "friendly_pass_ok": friendly,
         "handicap": handicap,
+        "handicap_mode": handicap_mode,
         "black_setup": points,
         "min_pass": min_pass_for(cfg, w, h),
     }
@@ -135,9 +137,10 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
         scoring_rule=gs["scoring_rule"], tax_rule=gs["tax_rule"],
         has_button=gs["has_button"], friendly_pass_ok=gs["friendly_pass_ok"],
     )
-    if gs["handicap"]:
+    if gs["handicap"] and gs.get("handicap_mode", "stones") != "pass":
         game.setup(gs["black_setup"], WHITE)
     use_fast = bool(sc.get("fast_cpp", False)) and fast_available()
+    handicap_black_left = int(gs["handicap"]) if gs.get("handicap_mode") == "pass" else 0
     if use_fast:
         searcher = FastSearcher(game.board, ev, gcfg, seed=int(rng.integers(0, 1 << 62)), shared=shared, wid=wid)
     else:
@@ -150,10 +153,23 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
     rejected = 0
 
     while not game.board.terminal:
+        # Free handicap: White gives a virtual pass, Black plays consecutive
+        # placement moves. The last Black move leaves White to move normally.
+        if handicap_black_left > 0 and game.board.player == WHITE:
+            game.handicap_pass()
+            move_num += 1
+            if use_fast:
+                searcher = FastSearcher(game.board, ev, gcfg,
+                                        seed=int(rng.integers(0, 1 << 62)),
+                                        shared=shared, wid=wid)
+            else:
+                root = Node(game.board)
+            continue
         board = game.board
+        mover = board.player
         if not use_fast and (root is None or root.board is not board):
             root = Node(board)
-        is_opening = move_num < opening
+        is_opening = move_num < opening and handicap_black_left == 0
         full = (not is_opening) and (rng.random() < full_prob)
         if is_opening:
             searcher.evaluate_root(root)
@@ -169,6 +185,12 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
             target = searcher.policy_target(root) if full else None
             move = searcher.select_move(root, temperature_at(gcfg, move_num, w))
 
+        if handicap_black_left > 0 and mover == BLACK and move == board.pass_move:
+            options = [m for m in game.legal_moves() if m != board.pass_move]
+            if options:
+                move = int(rng.choice(options))
+                target = None
+
         if full and target is not None:
             feat, glob = encode(board, komi, int(cfg["net"]["input_size"]))
             samples.append(
@@ -182,6 +204,9 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
                     "h": h,
                 }
             )
+
+        if handicap_black_left > 0 and mover == BLACK:
+            handicap_black_left -= 1
 
         if not game.play(move):
             # A superko variant or a race can veto the tree's move.
@@ -242,6 +267,7 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
         w, h, komi, game.moves, list(game.black_setup), gs["ko_rule"],
         gs["scoring_rule"], gs["tax_rule"], gs["multi_stone_suicide"],
         gs["has_button"], gs["friendly_pass_ok"], diff, gs["handicap"],
+        gs.get("handicap_mode") == "pass",
     )
     stats = {
         "game": gid,

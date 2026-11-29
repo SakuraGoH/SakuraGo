@@ -66,10 +66,12 @@ def parse_sgf(text: str) -> dict:
         else:
             moves.append((color, (ord(coord[1]) - 97) * w + (ord(coord[0]) - 97)))
     result = one(r"RE\[([^\]]*)\]", "")
+    free_handicap = bool(re.search(r"freeHandicap=pass", text))
     return {"w": w, "h": h, "komi": komi, "handicap": ha, "setup": setup,
             "moves": moves, "ko_rule": ko, "scoring_rule": scoring,
             "tax_rule": tax, "multi_stone_suicide": multi,
-            "has_button": button, "friendly_pass_ok": friendly, "result": result}
+            "has_button": button, "friendly_pass_ok": friendly, "result": result,
+            "free_handicap": free_handicap}
 
 
 def validate_sgf(text: str) -> tuple[bool, str]:
@@ -82,10 +84,18 @@ def validate_sgf(text: str) -> tuple[bool, str]:
     )
     if d["setup"]:
         g.setup(d["setup"], WHITE)
+    placements = d["handicap"] if d.get("free_handicap") else 0
     for color, move in d["moves"]:
+        if placements > 0 and color == "W" and move == g.board.pass_move:
+            g.board.player = WHITE
+            if not g.handicap_pass():
+                return False, f"bad free-handicap pass at move {len(g.moves)}"
+            continue
         g.board.player = BLACK if color == "B" else WHITE
         if not g.play(move):
             return False, f"illegal {color}[{move}] at move {len(g.moves)}"
+        if placements > 0 and color == "B":
+            placements -= 1
     diff, _ = g.score()
     if d["result"]:
         sign = "B" if diff > 0 else ("W" if diff < 0 else "0")

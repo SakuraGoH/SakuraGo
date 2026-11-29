@@ -24,7 +24,7 @@ python -m pytest tests -q
 结果：
 
 ```text
-41 passed in 8.0s
+43 passed in 9.2s
 ```
 
 覆盖：
@@ -37,6 +37,7 @@ python -m pytest tests -q
 - 数据：shard 格式、mmap、meta `(player, move, w, h)`、augment
 - SGF：导出/解析/回放校验、矩形 `SZ[w:h]`、SGF collection 拆分
 - 门控/自对弈 smoke：6 局端到端
+- 自由让子：白方虚拟 pass、黑方连续 N 手、SGF `HA[N]` 无 `AB`、button/终局 pass 不受影响
 
 ## 3. SGF collection 验证
 
