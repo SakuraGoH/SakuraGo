@@ -161,6 +161,7 @@ def train(
             "value": batch["value"].to(device, non_blocking=True),
             "ownership": batch["ownership"].to(device, non_blocking=True),
             "score": batch["score"].to(device, non_blocking=True),
+            "weight": batch["weight"].to(device, non_blocking=True),
         }
         if bool(tw.get("augment", False)):
             feat, pol, own, opp = augment_batch(

@@ -40,6 +40,7 @@ def test_loss_backward():
         "value": torch.tensor([1, 0]),
         "ownership": torch.zeros(2, 361),
         "score": torch.zeros(2),
+        "weight": torch.tensor([1.0, 0.25]),
     }
     loss, parts = sakura_loss(out, batch, cfg)
     loss.backward()

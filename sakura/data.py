@@ -15,7 +15,7 @@ from .go import POLICY_PASS, POLICY_SIZE
 
 SHARD_KEYS = (
     "feat", "glob", "p_idx", "p_val", "p_n", "o_idx", "o_val", "o_n",
-    "value", "own", "score", "meta",
+    "value", "own", "score", "meta", "weight",
 )
 POLICY_SLOTS = 64
 
@@ -74,10 +74,11 @@ def pack_game(samples: list[dict], komi: float) -> dict | None:
     meta = np.zeros((n, 4), dtype=np.uint16)
     for i, s in enumerate(samples):
         meta[i] = (s["player"], min(s["move_num"], 65535), s["w"], s["h"])
+    weight = np.array([float(s.get("weight", 1.0)) for s in samples], dtype=np.float16)
     return {
         "feat": feat, "glob": glob, "p_idx": p_idx, "p_val": p_val, "p_n": p_n,
         "o_idx": o_idx, "o_val": o_val, "o_n": o_n, "value": value, "own": own,
-        "score": score, "meta": meta,
+        "score": score, "meta": meta, "weight": weight,
     }
 
 
@@ -184,7 +185,7 @@ class ShardDataset(Dataset):
             d = {}
             for k in SHARD_KEYS:
                 p = os.path.join(base, k + ".npy")
-                d[k] = np.load(p, mmap_mode="r")
+                d[k] = np.load(p, mmap_mode="r") if os.path.exists(p) else None
             if len(self.cache) > 64:
                 self.cache.clear()
             self.cache[name] = d
@@ -224,6 +225,8 @@ class ShardDataset(Dataset):
             bw, bh = int(meta[2]), int(meta[3])
         else:
             bw = bh = int(meta[2])
+        wv = d.get("weight")
+        weight = float(wv[j]) if wv is not None else 1.0
         return {
             "feat": feat,
             "glob": glob,
@@ -233,6 +236,7 @@ class ShardDataset(Dataset):
             "value": torch.tensor(int(d["value"][j]), dtype=torch.long),
             "ownership": torch.from_numpy(d["own"][j].astype(np.float32).copy()),
             "score": torch.tensor(float(d["score"][j]), dtype=torch.float32),
+            "weight": torch.tensor(weight, dtype=torch.float32),
             "bw": torch.tensor(bw, dtype=torch.long),
             "bh": torch.tensor(bh, dtype=torch.long),
         }

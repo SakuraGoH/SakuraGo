@@ -14,7 +14,7 @@ def test_fixed_handicap_selfplay_sgf():
     cfg = load_config("configs/smoke_9x9.yaml")
     cfg["net"].update(blocks=1, channels=8, pool_channels=4, head_channels=4,
                       value_channels=4, groups=4, gp_blocks=[0])
-    cfg["search"].update(fast_cpp=False, full_visits=4, quick_visits=2, full_prob=1.0,
+    cfg["search"].update(fast_cpp=False, visit_center=4, visit_radius=2, visit_decay=2.0, noise_prob=0.0,
                          top_k=12, root_top_k=16, min_pass_by_size={"9x9": 0})
     cfg["selfplay"].update(board_sizes={"9x9": 1.0}, handicap_prob=1.0,
                            handicap_max=2, handicap_mode="stones",

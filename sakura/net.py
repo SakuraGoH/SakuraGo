@@ -155,28 +155,37 @@ def value_scalar(out: dict[str, torch.Tensor]) -> torch.Tensor:
 
 def sakura_loss(out: dict[str, torch.Tensor], batch: dict[str, torch.Tensor], cfg: dict) -> tuple[torch.Tensor, dict[str, float]]:
     tw = cfg["train"]
+    w = batch.get("weight")
+    if w is None:
+        w = torch.ones(out["policy"].shape[0], device=out["policy"].device)
+    w = w.float().clamp_min(0.0)
+    w = w / w.mean().clamp_min(1e-8)
+
+    def wmean(x: torch.Tensor) -> torch.Tensor:
+        return (x * w).sum() / w.sum().clamp_min(1e-8)
+
     logp = F.log_softmax(out["policy"], dim=1)
-    policy_loss = -(batch["policy"] * logp).sum(dim=1).mean()
+    policy_loss = wmean(-(batch["policy"] * logp).sum(dim=1))
 
     logpo = F.log_softmax(out["opp_policy"], dim=1)
     opp = -(batch["opp_policy"] * logpo).sum(dim=1)
     mask = batch["opp_mask"].float()
-    opp_loss = (opp * mask).sum() / mask.sum().clamp_min(1.0)
+    opp_loss = (opp * mask * w).sum() / (mask * w).sum().clamp_min(1e-8)
 
-    value_loss = F.cross_entropy(out["value"], batch["value"])
-    own_loss = F.mse_loss(out["ownership"], batch["ownership"])
-    score_loss = F.smooth_l1_loss(out["score"] / 20.0, batch["score"] / 20.0)
+    value_loss = wmean(F.cross_entropy(out["value"], batch["value"], reduction="none"))
+    own_loss = wmean(F.mse_loss(out["ownership"], batch["ownership"], reduction="none").mean(dim=1))
+    score_loss = wmean(F.smooth_l1_loss(out["score"] / 20.0, batch["score"] / 20.0, reduction="none"))
     score_dist_loss = torch.zeros((), device=own_loss.device)
     if "score_logits" in out:
         bins = out["score_logits"].shape[1]
         step = 400.0 / max(1, bins - 1)
         idx = torch.round((batch["score"] + 200.0) / step).long().clamp(0, bins - 1)
-        ce = F.cross_entropy(out["score_logits"], idx)
+        ce = F.cross_entropy(out["score_logits"], idx, reduction="none")
         p = F.softmax(out["score_logits"], dim=1)
         cdf = torch.cumsum(p, dim=1)
         target = (torch.arange(bins, device=cdf.device)[None, :] >= idx[:, None]).float()
-        cdf_loss = ((cdf - target) ** 2).mean()
-        score_dist_loss = ce + cdf_loss
+        cdf_loss = ((cdf - target) ** 2).mean(dim=1)
+        score_dist_loss = wmean(ce + cdf_loss)
 
     total = (
         tw["policy_weight"] * policy_loss

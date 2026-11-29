@@ -31,9 +31,10 @@ DEFAULTS: dict[str, Any] = {
         "score_bins": 0,
     },
     "search": {
-        "full_visits": 160,
-        "quick_visits": 40,
-        "full_prob": 0.25,
+        "visit_center": 350,
+        "visit_radius": 250,
+        "visit_decay": 2.0,
+        "noise_prob": 0.25,
         "c_puct": 1.1,
         "c_fpu": 0.2,
         "dirichlet_alpha": 0.03,

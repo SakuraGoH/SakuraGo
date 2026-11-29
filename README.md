@@ -25,7 +25,7 @@ b20c256 的 C=256 是 INT8 的收益区间：TensorRT INT8 实测比 FP16 快约
         └──────────────── promote if winrate ≥ threshold ──────────┘
 ```
 
-- **自对弈**：**32 个并发对局 worker** + 4 个 NN server（每个 8 局、batch 上限 16）+ FP16 CUDA Graph；当前每个训练循环 **1000 局**（早期 b6c96 基线为 5000 局）。搜索采用 KataGo 风格 **100 quick / 600 full**（25% full）。所有尺寸（含矩形）都走 C++ 搜索；只有 full-search 手数写入训练数据。2026-11-30 起目标模型为 b20c256，从随机权重重新开始；当前 self-play 用 FP16，TensorRT INT8 engine 已构建并完成 benchmark。
+- **自对弈**：**32 个并发对局 worker** + 4 个 NN server（每个 8 局、batch 上限 16）+ FP16 CUDA Graph；当前每个训练循环 **1000 局**（早期 b6c96 基线为 5000 局）。每手搜索量从 **M±R = 350±250**（100–600 visits）随机采样，`visit_decay>1` 时偏向较少访问；所有搜索手数都写入样本，并按 `visits/(M+R)` 加权。所有尺寸（含矩形）都走 C++ 搜索。2026-11-30 起目标模型为 b20c256，从随机权重重新开始；当前 self-play 用 FP16，TensorRT INT8 engine 已构建并完成 benchmark。
 - **KataGo 式域随机化**：每局随机棋盘尺寸（`9x9/9x13/13x9/13x13/19x19/19x9` 等，最小 9×9）、贴目（N(7,1)，5% 用 σ=10 的极端贴目，四舍五入到 0.5）、ko 规则（simple/positional/situational）、数子规则（area/territory）、征税（none/seki/all）、多子自杀、button go、friendlyPassOk；5% 让子棋（2–9 子，贴目 0.5，固定 3-3 点而非星位）。被让子方（黑）只搜索 1/8–1/4，模拟较弱对手。规则/贴目信息进入网络 14 维全局特征。
 - **SGF 存档**：每 100 局合并写入一个 SGF collection（`data/sgfs/itXXXXX/part_XXXXX.sgf`）；`RU[]` 留空，规则由根节点 `C[...]` 的随机组合决定；每一手都带 `C[BW=...;WW=...;SC=...;V=...;N=...;W=...]` 标签（黑白胜率、终局目差、该手访问数、根访问数、学习权重）。
 - **数据落盘**：每个 shard 保存定长 `.npy` 文件（特征、稀疏策略、价值、归属、目差、元数据），支持 mmap 随机读取。
@@ -57,7 +57,7 @@ b20c256 的 C=256 是 INT8 的收益区间：TensorRT INT8 实测比 FP16 快约
 | PUCT + FPU reduction | 未访问子节点用 `Q(parent) − c_FPU·√ΣP_explored`，避免高估 |
 | Forced playouts | 根节点对已访问子节点保证 `√(k·P·N)` 次强制访问，避免噪声好手被埋没 |
 | Policy target pruning | 生成训练策略前扣除强制访问带来的额外 playouts，解耦探索与目标 |
-| Playout cap randomization | 25% 手数 full search（600 visits），其余 quick search（100） |
+| Playout 随机化 | 每手 visits 从 350±250 采样，`visit_decay=2` 偏向低访问；样本按访问量加权 |
 | Top-K expansion | 每节点只展开策略先验最高的 K 手（默认 48，根 64），分支从 362 降到 48 |
 | Tree reuse | 落子后复用子树，下一手继续搜索 |
 | Dirichlet noise | 根节点 0.75/0.25 混合，α 随合法点数缩放 |
@@ -256,10 +256,11 @@ tools/            # 论文提取、调试脚本（cloud.json 不入库）
 | `own.npy` | int8 `[N,361]` | 终局归属（当前行棋方视角，+1 己方） |
 | `score.npy` | float16 `[N]` | 终局目差（当前行棋方视角） |
 | `meta.npy` | uint16 `[N,4]` | (player, move_number, width, height) |
+| `weight.npy` | float16 `[N]` | 该手训练权重 = visits/(M+R) |
 
 > 表中的 `uint8/int8` 是特征/策略索引/价值标签的存储类型，不是网络权重；网络权重统一为 FP16。
 
-样本只在 full-search 手数记录；quick-search 手数用于推进棋局、增加价值样本多样性，不写策略目标。
+样本在每个非 opening 手数记录，`weight = visits/(M+R)`；低访问手数仍参与训练但权重更低，不再区分 full/quick。
 
 每个 SGF collection 文件包含多局（默认 100 局/文件，`selfplay.sgf_games_per_file` 可配；矩形棋盘用 `SZ[w:h]`）：
 
@@ -267,8 +268,8 @@ tools/            # 论文提取、调试脚本（cloud.json 不入库）
 runs/sakura19/data/sgfs/it00000/part_00000.sgf
 (;GM[1]FF[4]...SZ[9:13]KM[0.5]RU[]HA[2]AB[cc][qc]
  C[ko=simple;scoring=area;tax=none;multiSuicide=1;button=1;friendlyPass=1]
- ;W[er]C[BW=52.5;WW=47.5;SC=+3.5;V=410;N=600;W=1.00]
- ;B[cf]C[BW=51.8;WW=48.2;SC=+3.5;V=95;N=100;W=0.00]...;RE[B+3.5])
+ ;W[er]C[BW=52.5;WW=47.5;SC=+3.5;V=410;N=600;W=0.68]
+ ;B[cf]C[BW=51.8;WW=48.2;SC=+3.5;V=95;N=100;W=0.16]...;RE[B+3.5])
 (;GM[1]FF[4]...SZ[19]...)
 ```
 
@@ -311,7 +312,7 @@ params       24,146,162
 当前自对弈   FP16 PyTorch（INT8 engine 待接入 server）
 训练 batch   64
 自对弈       32 workers / 4 NN servers / max_batch 16
-搜索         25% full 600 visits，75% quick 100 visits
+搜索         每手 visits ~ 350±250，decay=2.0 偏向低访问
 局数         1000 局/轮
 数据          data/sgfs 为 SGF collection；shard 在数据盘
 状态          iteration 0 进行中
@@ -443,7 +444,7 @@ TensorRT 安装位置：`/root/autodl-tmp/TensorRT-10.16.1.11`。
 | KataGo 论文技术 | SakuraGo 状态 |
 |---|---|
 | PUCT + FPU reduction | ✅ |
-| Playout cap randomization | ✅ 25% full / 75% quick |
+| Playout 随机化 | ✅ 每手 visits 350±250，decay=2 偏向低访问，按访问量加权 |
 | Forced playouts + policy target pruning | ✅ |
 | Global pooling bias | ✅ 残差块与 policy/value head |
 | Auxiliary opponent policy target | ✅ |

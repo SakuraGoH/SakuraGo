@@ -20,7 +20,7 @@ def cfg5():
     cfg = load_config()
     cfg["board"]["size"] = 5
     cfg["board"]["komi"] = 7.5
-    cfg["search"].update(full_visits=60, quick_visits=20, top_k=64, root_top_k=64)
+    cfg["search"].update(visit_center=60, visit_radius=20, visit_decay=2.0, top_k=64, root_top_k=64)
     cfg["net"]["input_size"] = 19
     return cfg
 

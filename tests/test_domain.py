@@ -5,7 +5,7 @@ from sakura.config import load_config
 from sakura.features import encode
 from sakura.go import BLACK, WHITE, Game, GoBoard
 from sakura.net import build_net, load_state_compatible
-from sakura.selfplay import handicap_points, sample_game_settings
+from sakura.selfplay import _visit_sample, handicap_points, sample_game_settings
 from sakura.sgf import to_sgf
 
 
@@ -93,6 +93,15 @@ def test_handicap_points_3_3_and_weak_search():
     assert 2 <= gs["handicap"] <= 9
     assert len(gs["black_setup"]) == gs["handicap"]
     assert 0.125 <= gs["weak_search"] <= 0.25
+
+
+def test_visit_sampling_bias_low():
+    rng = np.random.default_rng(0)
+    sc = {"visit_center": 350, "visit_radius": 250, "visit_decay": 2.0}
+    vals = np.array([_visit_sample(sc, rng) for _ in range(5000)])
+    assert vals.min() >= 100 and vals.max() <= 600
+    assert vals.mean() < 350  # decay > 1 favors fewer visits
+    assert (vals < 250).mean() > 0.45
 
 
 def test_setup_game_and_score():

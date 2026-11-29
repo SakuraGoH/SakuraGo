@@ -134,6 +134,16 @@ def game_cfg(cfg: dict, gs: dict) -> dict:
     return g
 
 
+def _visit_sample(sc: dict, rng: np.random.Generator) -> int:
+    center = float(sc.get("visit_center", 350))
+    radius = float(sc.get("visit_radius", 250))
+    decay = max(0.05, float(sc.get("visit_decay", 2.0)))
+    lo = max(1, int(round(center - radius)))
+    hi = max(lo, int(round(center + radius)))
+    u = float(rng.random()) ** decay
+    return int(round(lo + (hi - lo) * u))
+
+
 def _winrates(q: float, player: int) -> tuple[float, float]:
     q = max(-1.0, min(1.0, float(q)))
     black = (q + 1.0) / 2.0 if player == BLACK else (1.0 - q) / 2.0
@@ -163,7 +173,7 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
     samples: list[dict] = []
     move_meta: list[dict] = []
     opening = int(sc.get("opening_random_moves", 0))
-    full_prob = float(sc["full_prob"])
+    noise_prob = float(sc.get("noise_prob", 0.25))
     move_num = 0
     rejected = 0
 
@@ -187,7 +197,7 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
         if not use_fast and (root is None or root.board is not board):
             root = Node(board)
         is_opening = move_num < opening and handicap_black_left == 0
-        full = (not is_opening) and (rng.random() < full_prob)
+        visits = 0
         if is_opening:
             searcher.evaluate_root(root)
             move = searcher.sample_raw_policy(root, 1.0)
@@ -197,11 +207,12 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
                 if options:
                     move = int(rng.choice(options))
         else:
-            visits = int(sc["full_visits"] if full else sc["quick_visits"])
+            visits = _visit_sample(sc, rng)
             if gs["handicap"] and gs.get("handicap_mode") == "stones" and mover == BLACK:
                 visits = max(1, int(round(visits * float(gs.get("weak_search", 1.0)))))
-            searcher.run(root, visits, add_noise=full, forced=full)
-            target = searcher.policy_target(root) if full else None
+            noise = rng.random() < noise_prob
+            searcher.run(root, visits, add_noise=noise, forced=noise)
+            target = searcher.policy_target(root)
             move = searcher.select_move(root, temperature_at(gcfg, move_num, w))
 
         q = 0.0
@@ -228,15 +239,14 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
                 move_n = 0
 
         bw, ww = _winrates(q, mover)
-        weight = 1.0 if (full and target is not None) else 0.0
-        if gs["handicap"] and gs.get("handicap_mode") == "stones" and mover == BLACK:
-            weight *= float(gs.get("weak_search", 1.0))
+        max_visits = max(1.0, float(sc.get("visit_center", 350)) + float(sc.get("visit_radius", 250)))
+        weight = (visits / max_visits) if (target is not None and visits > 0) else 0.0
         move_meta.append({
             "bw": bw, "ww": ww, "v": int(move_n), "n": int(root_n),
             "w": weight, "hp": False,
         })
 
-        if full and target is not None:
+        if target is not None and visits > 0:
             feat, glob = encode(board, komi, int(cfg["net"]["input_size"]))
             samples.append(
                 {
@@ -247,6 +257,7 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
                     "move_num": move_num,
                     "w": w,
                     "h": h,
+                    "weight": weight,
                 }
             )
 

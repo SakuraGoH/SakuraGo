@@ -24,7 +24,7 @@ python -m pytest tests -q
 结果：
 
 ```text
-45 passed in 9.5s
+46 passed in 9.5s
 ```
 
 覆盖：
@@ -37,7 +37,8 @@ python -m pytest tests -q
 - 数据：shard 格式、mmap、meta `(player, move, w, h)`、augment
 - SGF：导出/解析/回放校验、矩形 `SZ[w:h]`、SGF collection 拆分
 - 门控/自对弈 smoke：6 局端到端
-- 自由让子：白方虚拟 pass、黑方连续 N 手、SGF `HA[N]` 无 `AB`、button/终局 pass 不受影响
+- 让子：固定 3-3、最多 9 子、被让子方 1/8–1/4 搜索
+- 每手 visits 350±250、decay=2；weight=visits/(M+R) 写入 shard 并加权训练
 
 ## 3. SGF collection 验证
 
@@ -121,7 +122,7 @@ score MAE         0.185
 | 自对弈 | 32 workers / 4 servers / batch16 |
 | 状态 | iteration 0 运行中 |
 
-b20c256；搜索 25% full 600 visits / 75% quick 100 visits；4 server 端到端约 2k evals/s；单轮 1000 局需要数小时。TensorRT INT8 engine 已构建（C=256 预计 1.37–1.41×），但当前 self-play 仍用 FP16 生成数据。当前没有 b20c256 的门控/棋力结论。
+b20c256；搜索 每手 visits 350±250，decay=2，按访问量加权；4 server 端到端约 2k evals/s；单轮 1000 局需要数小时。TensorRT INT8 engine 已构建（C=256 预计 1.37–1.41×），但当前 self-play 仍用 FP16 生成数据。当前没有 b20c256 的门控/棋力结论。
 
 ## 7. 复现命令
 
