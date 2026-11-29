@@ -1,8 +1,10 @@
 # SakuraGo
 
-SakuraGo 是一个从零实现的、以 **FP16 训练/推理** 和 **高效自对弈搜索** 为核心的围棋 AlphaZero 式训练系统。它借鉴 KataGo 的公开思想与工程经验，但不使用任何外部围棋 AI 的权重或人类棋谱：网络从随机初始化开始，通过“自对弈 → 数据落盘 → 打乱采样 → 训练 → 门控 → 迭代”闭环持续变强。
+SakuraGo 是一个从零实现的、以 **INT8 推理（TensorRT）**、**FP16 训练/回退** 和 **高效自对弈搜索** 为核心的围棋 AlphaZero 式训练系统。它借鉴 KataGo 的公开思想与工程经验，但不使用任何外部围棋 AI 的权重或人类棋谱：网络从随机初始化开始，通过“自对弈 → 数据落盘 → 打乱采样 → 训练 → 门控 → 迭代”闭环持续变强。
 
-当前目标网络为 **b20c256**（20 个残差块、256 通道，约 24.1M 参数），从**随机初始化**开始训练；早期 b6c96（6 块、96 通道）的实验结果保留在“当前结果”中作为基线。支持 **9×9 到 19×19 的任意矩形棋盘**（如 9×13、13×9、19×9，最小 9×9）；训练时随机化棋盘尺寸、贴目、ko/数子/征税/自杀/button/friendly-pass 规则和让子棋，并保存 SGF collection。训练在 AutoDL 的 RTX 4080 SUPER 上完成，推理后端为 CUDA + FP16。
+当前目标网络为 **b20c256**（20 个残差块、256 通道，约 24.1M 参数），从**随机初始化**开始训练；早期 b6c96（6 块、96 通道）的实验结果保留在“当前结果”中作为基线。支持 **9×9 到 19×19 的任意矩形棋盘**（如 9×13、13×9、19×9，最小 9×9）；训练时随机化棋盘尺寸、贴目、ko/数子/征税/自杀/button/friendly-pass 规则和让子棋，并保存 SGF collection。
+
+b20c256 的 C=256 是 INT8 的收益区间：TensorRT INT8 实测比 FP16 快约 **1.37–1.41×**；早期 b6c96（C=96）INT8 没有收益，因此不作为部署目标。当前自对弈数据生成仍使用 FP16 PyTorch，INT8 engine 已构建并通过精度/吞吐验证，接入 NN server 是下一步。
 
 测试结果见 [TEST_REPORT.md](TEST_REPORT.md)；许可证为 [MIT](LICENSE)。
 
@@ -23,7 +25,7 @@ SakuraGo 是一个从零实现的、以 **FP16 训练/推理** 和 **高效自�
         └──────────────── promote if winrate ≥ threshold ──────────┘
 ```
 
-- **自对弈**：128 个并发对局 worker（每 worker 一局）+ 单 GPU 批量推理服务；batch 约 120，GPU 端 FP16 + CUDA Graph；每个训练循环 5000 局。所有尺寸（含矩形）都走 C++ 搜索。playout-cap randomization（部分手数全搜索、部分手数快速搜索），只有全搜索手数写入训练数据。2026-11-30 起目标模型切到 b20c256，从随机权重重新开始。
+- **自对弈**：128 个并发对局 worker（每 worker 一局）+ 单 GPU 批量推理服务；batch 约 120；每个训练循环 5000 局。所有尺寸（含矩形）都走 C++ 搜索。playout-cap randomization（部分手数全搜索、部分手数快速搜索），只有全搜索手数写入训练数据。2026-11-30 起目标模型切到 b20c256，从随机权重重新开始；当前自对弈用 FP16，TensorRT INT8 engine 已构建并完成 benchmark。
 - **KataGo 式域随机化**：每局随机棋盘尺寸（`9x9/9x13/13x9/13x13/19x19/19x9` 等，最小 9×9）、贴目（N(7,1)，5% 用 σ=10 的极端贴目，四舍五入到 0.5）、ko 规则（simple/positional/situational）、数子规则（area/territory）、征税（none/seki/all）、多子自杀、button go、friendlyPassOk；5% 让子棋（2–3 子，贴目 0.5，白先）。规则/贴目信息进入网络 14 维全局特征。
 - **SGF 存档**：每 100 局合并写入一个 SGF collection（`data/sgfs/itXXXXX/part_XXXXX.sgf`），含 `SZ/KM/HA/AB/RU/RE` 与规则注释；避免 5000 个小文件导致文件系统卡顿。
 - **数据落盘**：每个 shard 保存定长 `.npy` 文件（特征、稀疏策略、价值、归属、目差、元数据），支持 mmap 随机读取。
@@ -33,13 +35,16 @@ SakuraGo 是一个从零实现的、以 **FP16 训练/推理** 和 **高效自�
 - **断点续训**：`state.json`、`train_latest.pt`、`best.pt`、`candidate.pt`，进程重启后从当前 iteration 继续。
 - **时间戳日志**：自对弈/训练/门控/推理统计全部输出 `[YYYY-MM-DD HH:MM:SS]` 前缀；GTP 协议行保持原样，避免破坏 GUI 解析。
 
-### FP16 推理
+### INT8 / FP16 推理
 
-- 自对弈、门控、GTP 引擎统一使用 FP16；CPU 上自动回退 FP32（CPU 无高效 FP16 卷积）。
-- 端到端 `GraphRunner`（含 H2D、CUDA Graph、输出回拷）batch=128 约 **3.0 ms / 41k evals/s**。
+- **目标推理精度为 TensorRT INT8**（b20c256，C=256）：batch=128 时 INT8 比 FP16 快约 1.37–1.41×。
+- 安装：TensorRT **10.16.1.11 Linux CUDA 13.2**，engine 通过 ONNX + entropy calibrator 构建。
+- 当前 `selfplay` 数据生成仍走 FP16 PyTorch（因为 INT8 engine 还没接进 NN server）；INT8 engine 已构建、精度对比完成。
+- b6c96（C=96）INT8 没有收益，只作为历史基线；FP16 保留为训练精度和 CPU/兼容回退。
+- 端到端 FP16 `GraphRunner`（含 H2D、CUDA Graph、输出回拷）batch=128 约 **3.0 ms / 41k evals/s**。
 - CUDA Graph 按 batch bucket（8/16/32/64/96/128）捕获，一次 replay 完成整个网络。
 - 共享内存批处理：每个 worker 一个请求槽，无 pickle 队列；GPU 服务一次收集最多 128 个叶子统一推理。
-- 自对弈并发实测（128 局并发、batch≈120）：早期 b6c96 约 **14.8k evals/s，GPU 38%**，第一轮 5000 局 36 分钟；当前 b20c256 约 **3.5k evals/s，GPU 94%**（b20 算力需求约为 b6 的 20 倍）。
+- 自对弈并发实测（128 局并发、batch≈120）：早期 b6c96 约 **14.8k evals/s，GPU 38%**；当前 b20c256 FP16 约 **3.2–3.5k evals/s，GPU 94%**。
 
 
 
@@ -118,7 +123,7 @@ runs/smoke/
 
 ### GTP 对弈（引擎）
 
-`python -m sakura.gtp` 就是可对弈的引擎进程：加载 FP16 权重，搜索走 **C++ 核**，不依赖训练时的 GPU inference server。
+`python -m sakura.gtp` 就是可对弈的引擎进程：加载 FP16 权重，搜索走 **C++ 核**，不依赖训练时的 GPU inference server。TensorRT INT8 engine 的目标是替换这里的本地推理；在接入前 GTP 仍是 FP16。
 
 ```bash
 # 安装为命令（可选），之后可直接用 sakurago
@@ -231,7 +236,7 @@ scripts/
   bench_fast.py
   bench_fast_tt.py
   validate_sgf.py
-tests/            # 规则/网络/FP16/MCTS/C++ 一致性测试
+tests/            # 规则/网络/FP16/INT8/MCTS/C++ 一致性测试
 tools/            # 论文提取、调试脚本（cloud.json 不入库）
 ```
 
@@ -297,13 +302,16 @@ blocks       20
 channels     256
 params       24,146,162
 初始化       随机
+训练精度     FP16（autocast，FP32 master）
+推理目标     TensorRT INT8（C=256，1.37–1.41× vs FP16）
+当前自对弈   FP16 PyTorch（INT8 engine 待接入 server）
 训练 batch   64
 自对弈       5000 局/轮，80/20 playout cap
 数据          data/sgfs 为 SGF collection；shard 在数据盘
 状态          iteration 0 进行中
 ```
 
-b20c256 在 FP16 下 GPU 约 94% 利用率、~3.5k evals/s；单轮 5000 局需要数小时。当前不宣称棋力结果，等门控晋升后再更新。
+b20c256 FP16 自对弈 GPU 约 94% 利用率、~3.2–3.5k evals/s；单轮 5000 局需要数小时。TensorRT INT8 engine 已构建并通过精度/吞吐验证，但当前 self-play 仍用 FP16 生成数据。当前不宣称棋力结果，等门控晋升后再更新。
 
 ### 6.1 9×9 课程学习（历史）
 

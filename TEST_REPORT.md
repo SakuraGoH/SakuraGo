@@ -1,7 +1,7 @@
 # SakuraGo Test Report
 
 日期：2026-11-30  
-代码版本：本地 `main`（b20c256 配置，FP16-only）  
+代码版本：本地 `main`（b20c256，FP16 训练 / TensorRT INT8 推理目标）  
 许可证：MIT
 
 ## 1. 环境
@@ -120,7 +120,7 @@ score MAE         0.185
 | 自对弈 | 5000 局/轮，80/20 cap |
 | 状态 | iteration 0 运行中 |
 
-b20c256 FP16 自对弈约 3.5k evals/s，GPU 94%；单轮 5000 局需要数小时。当前没有 b20c256 的门控/棋力结论。
+b20c256 FP16 自对弈约 3.2–3.5k evals/s，GPU 94%；TensorRT INT8 engine 已构建（C=256 预计 1.37–1.41×），但当前 self-play 仍用 FP16 生成数据。当前没有 b20c256 的门控/棋力结论。
 
 ## 7. 复现命令
 
