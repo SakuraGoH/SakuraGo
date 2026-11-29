@@ -74,7 +74,8 @@ def test_sample_settings_ranges():
         assert {gs["w"], gs["h"]} == {9, 13}
         assert gs["handicap"] == 2
         assert gs["komi"] == 0.5
-        assert len(gs["black_setup"]) == 2
+        assert gs["handicap_mode"] == "pass"
+        assert gs["black_setup"] == []
         assert gs["ko_rule"] in (0, 1, 2)
         assert gs["scoring_rule"] in (0, 1)
 
