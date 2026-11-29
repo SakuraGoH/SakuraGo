@@ -4,6 +4,7 @@ from __future__ import annotations
 from .log import log
 
 import multiprocessing as mp
+import glob
 import os
 import queue
 import time
@@ -17,6 +18,7 @@ from .features import encode
 from .go import BLACK, WHITE, Game
 from .mcts import Node, Search
 from .sgf import to_sgf
+from .sgf_io import split_collection
 
 
 def temperature_at(cfg: dict, move_num: int, n: int | None = None) -> float:
@@ -256,12 +258,13 @@ def play_selfplay_game(ev, cfg: dict, rng: np.random.Generator, gid: int, shared
     return packed, stats, sgf
 
 
-def sgf_writer_main(sgf_q, data_dir: str, iteration: int, games_per_file: int) -> None:
+def sgf_writer_main(sgf_q, data_dir: str, iteration: int, games_per_file: int,
+                    start_part: int = 0) -> None:
     """Write concatenated SGF collections instead of thousands of tiny files."""
     out_dir = os.path.join(data_dir, "sgfs", f"it{iteration:05d}")
     os.makedirs(out_dir, exist_ok=True)
     per = int(games_per_file) if int(games_per_file) > 0 else 0
-    part = 0
+    part = int(start_part)
     count = 0
     f = None
     try:
@@ -303,6 +306,26 @@ def _selfplay_worker(wid, game_q, sample_q, sgf_q, batch, cfg, seed, stats_q, it
         stats_q.put(stats)
 
 
+def _existing_sgf_stats(data_dir: str, iteration: int) -> tuple[int, int]:
+    """Return (games already written, next part index) for this iteration."""
+    pattern = os.path.join(data_dir, "sgfs", f"it{iteration:05d}", "part_*.sgf")
+    files = sorted(glob.glob(pattern))
+    total = 0
+    max_part = -1
+    for path in files:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                total += len(split_collection(f.read()))
+        except OSError:
+            continue
+        stem = os.path.basename(path)[5:-4]
+        try:
+            max_part = max(max_part, int(stem))
+        except ValueError:
+            pass
+    return total, max_part + 1
+
+
 def run_selfplay(
     cfg: dict,
     model_path: str,
@@ -314,14 +337,19 @@ def run_selfplay(
     verbose: bool = True,
 ) -> dict:
     ctx = mp.get_context("spawn")
-    workers = int(workers or cfg["selfplay"]["workers"])
-    workers = max(1, min(workers, games))
-    if bool(cfg["search"].get("fast_cpp", False)):
-        fast_available()
     device = device or cfg["run"]["device"]
     seed = int(seed if seed is not None else cfg["run"]["seed"])
     data_dir = os.path.abspath(cfg["run"]["data_dir"])
     os.makedirs(data_dir, exist_ok=True)
+    existing, start_part = _existing_sgf_stats(data_dir, iteration)
+    remaining = max(0, int(games) - existing)
+    if remaining == 0:
+        return {"games": existing, "samples": 0, "shards": [], "seconds": 0.0,
+                "games_per_s": 0.0}
+    workers = int(workers or cfg["selfplay"]["workers"])
+    workers = max(1, min(workers, remaining))
+    if bool(cfg["search"].get("fast_cpp", False)):
+        fast_available()
 
     sample_q = ctx.Queue(maxsize=max(8, workers))
     sgf_q = ctx.Queue(maxsize=max(32, workers))
@@ -336,7 +364,7 @@ def run_selfplay(
         n = min(per_server, workers - len(batches) * per_server)
         batches.append(SharedBatch(ctx, n, int(cfg["net"]["planes"]),
                                    int(cfg["net"]["globals"]), int(cfg["net"]["input_size"])))
-    for gid in range(games):
+    for gid in range(remaining):
         game_q.put(gid)
 
     servers = []
@@ -359,7 +387,8 @@ def run_selfplay(
     )
     sgf_writer = ctx.Process(
         target=sgf_writer_main,
-        args=(sgf_q, data_dir, iteration, int(cfg["selfplay"].get("sgf_games_per_file", 100))),
+        args=(sgf_q, data_dir, iteration, int(cfg["selfplay"].get("sgf_games_per_file", 100)),
+              start_part),
         daemon=True,
     )
     procs = []
@@ -393,7 +422,8 @@ def run_selfplay(
             if verbose and time.time() - last_print > 10:
                 last_print = time.time()
                 log(
-                    f"[selfplay it{iteration}] games {total_games}/{games} "
+                    f"[selfplay it{iteration}] games {existing + total_games}/{games} "
+                    f"(new {total_games}/{remaining}) "
                     f"samples {total_samples} elapsed {time.time()-t0:.0f}s",
                     flush=True,
                 )
@@ -420,7 +450,7 @@ def run_selfplay(
 
     elapsed = time.time() - t0
     return {
-        "games": total_games,
+        "games": existing + total_games,
         "samples": wres.get("samples", total_samples),
         "shards": wres.get("shards", []),
         "seconds": elapsed,

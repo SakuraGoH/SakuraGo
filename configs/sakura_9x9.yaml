@@ -50,7 +50,7 @@ search:
   use_transposition: false
 
 selfplay:
-  games: 5000
+  games: 1000
   workers: 128
   nn_servers: 1
   max_batch: 128

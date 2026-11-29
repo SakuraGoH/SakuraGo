@@ -25,7 +25,7 @@ b20c256 的 C=256 是 INT8 的收益区间：TensorRT INT8 实测比 FP16 快约
         └──────────────── promote if winrate ≥ threshold ──────────┘
 ```
 
-- **自对弈**：128 个并发对局 worker（每 worker 一局）+ 单 GPU 批量推理服务；batch 约 120；每个训练循环 5000 局。所有尺寸（含矩形）都走 C++ 搜索。playout-cap randomization（部分手数全搜索、部分手数快速搜索），只有全搜索手数写入训练数据。2026-11-30 起目标模型切到 b20c256，从随机权重重新开始；当前自对弈用 FP16，TensorRT INT8 engine 已构建并完成 benchmark。
+- **自对弈**：128 个并发对局 worker（每 worker 一局）+ 单 GPU 批量推理服务；batch 约 120；当前每个训练循环 **1000 局**（早期 b6c96 基线为 5000 局）。所有尺寸（含矩形）都走 C++ 搜索。playout-cap randomization（部分手数全搜索、部分手数快速搜索），只有全搜索手数写入训练数据。2026-11-30 起目标模型切到 b20c256，从随机权重重新开始；当前自对弈用 FP16，TensorRT INT8 engine 已构建并完成 benchmark。
 - **KataGo 式域随机化**：每局随机棋盘尺寸（`9x9/9x13/13x9/13x13/19x19/19x9` 等，最小 9×9）、贴目（N(7,1)，5% 用 σ=10 的极端贴目，四舍五入到 0.5）、ko 规则（simple/positional/situational）、数子规则（area/territory）、征税（none/seki/all）、多子自杀、button go、friendlyPassOk；5% 让子棋（2–3 子，贴目 0.5，白先）。规则/贴目信息进入网络 14 维全局特征。
 - **SGF 存档**：每 100 局合并写入一个 SGF collection（`data/sgfs/itXXXXX/part_XXXXX.sgf`），含 `SZ/KM/HA/AB/RU/RE` 与规则注释；避免 5000 个小文件导致文件系统卡顿。
 - **数据落盘**：每个 shard 保存定长 `.npy` 文件（特征、稀疏策略、价值、归属、目差、元数据），支持 mmap 随机读取。
@@ -306,12 +306,12 @@ params       24,146,162
 推理目标     TensorRT INT8（C=256，1.37–1.41× vs FP16）
 当前自对弈   FP16 PyTorch（INT8 engine 待接入 server）
 训练 batch   64
-自对弈       5000 局/轮，80/20 playout cap
+自对弈       1000 局/轮，80/20 playout cap
 数据          data/sgfs 为 SGF collection；shard 在数据盘
 状态          iteration 0 进行中
 ```
 
-b20c256 FP16 自对弈 GPU 约 94% 利用率、~3.2–3.5k evals/s；单轮 5000 局需要数小时。TensorRT INT8 engine 已构建并通过精度/吞吐验证，但当前 self-play 仍用 FP16 生成数据。当前不宣称棋力结果，等门控晋升后再更新。
+b20c256 FP16 自对弈 GPU 约 94% 利用率、~3.2–3.5k evals/s；单轮 1000 局约需 1–2 小时。TensorRT INT8 engine 已构建并通过精度/吞吐验证，但当前 self-play 仍用 FP16 生成数据。当前不宣称棋力结果，等门控晋升后再更新。
 
 ### 6.1 9×9 课程学习（历史）
 
