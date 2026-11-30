@@ -119,10 +119,10 @@ score MAE         0.185
 | 参数 | 24,146,162 |
 | 初始化 | 随机 |
 | 训练 batch | 64 |
-| 自对弈 | 32 workers / 4 servers / batch16 |
+| 自对弈 | 128 workers / 1 server / batch128 |
 | 状态 | iteration 0 运行中 |
 
-b20c256；搜索 每手 visits 350±250，decay=2，按访问量加权；4 server 端到端约 2k evals/s；单轮 1000 局需要数小时。TensorRT INT8 engine 已构建（C=256 预计 1.37–1.41×），但当前 self-play 仍用 FP16 生成数据。当前没有 b20c256 的门控/棋力结论。
+b20c256；搜索 每手 visits 350±250，decay=2，按访问量加权；1 server 端到端约 3.5k evals/s；单轮 1000 局需要数小时。TensorRT INT8 engine 已构建（C=256 预计 1.37–1.41×），但当前 self-play 仍用 FP16 生成数据。线程 benchmark 最优为 128 workers / 1 server / batch128（0.237 games/s，32×4 为 0.122）；详见 README 6.0。当前没有 b20c256 的门控/棋力结论。
 
 ## 7. 复现命令
 

@@ -25,7 +25,7 @@ b20c256 的 C=256 是 INT8 的收益区间：TensorRT INT8 实测比 FP16 快约
         └──────────────── promote if winrate ≥ threshold ──────────┘
 ```
 
-- **自对弈**：**32 个并发对局 worker** + 4 个 NN server（每个 8 局、batch 上限 16）+ FP16 CUDA Graph；当前每个训练循环 **1000 局**（早期 b6c96 基线为 5000 局）。每手搜索量从 **M±R = 350±250**（100–600 visits）随机采样，`visit_decay>1` 时偏向较少访问；所有搜索手数都写入样本，并按 `visits/(M+R)` 加权。所有尺寸（含矩形）都走 C++ 搜索。2026-11-30 起目标模型为 b20c256，从随机权重重新开始；当前 self-play 用 FP16，TensorRT INT8 engine 已构建并完成 benchmark。
+- **自对弈**：**128 个并发对局 worker + 1 个 NN server（max_batch 128）** + FP16 CUDA Graph；当前每个训练循环 **1000 局**（早期 b6c96 基线为 5000 局）。每手搜索量从 **M±R = 350±250**（100–600 visits）随机采样，`visit_decay>1` 时偏向较少访问；所有搜索手数都写入样本，并按 `visits/(M+R)` 加权。所有尺寸（含矩形）都走 C++ 搜索。2026-11-30 起目标模型为 b20c256，从随机权重重新开始；当前 self-play 用 FP16，TensorRT INT8 engine 已构建并完成 benchmark。
 - **KataGo 式域随机化**：每局随机棋盘尺寸（`9x9/9x13/13x9/13x13/19x19/19x9` 等，最小 9×9）、贴目（N(7,1)，5% 用 σ=10 的极端贴目，四舍五入到 0.5）、ko 规则（simple/positional/situational）、数子规则（area/territory）、征税（none/seki/all）、多子自杀、button go、friendlyPassOk；5% 让子棋（2–9 子，贴目 0.5，固定 3-3 点而非星位）。被让子方（黑）只搜索 1/8–1/4，模拟较弱对手。规则/贴目信息进入网络 14 维全局特征。
 - **SGF 存档**：每 100 局合并写入一个 SGF collection（`data/sgfs/itXXXXX/part_XXXXX.sgf`）；`RU[]` 留空，规则由根节点 `C[...]` 的随机组合决定；每一手都带 `C[BW=...;WW=...;SC=...;V=...;N=...;W=...]` 标签（黑白胜率、终局目差、该手访问数、根访问数、学习权重）。
 - **数据落盘**：每个 shard 保存定长 `.npy` 文件（特征、稀疏策略、价值、归属、目差、元数据），支持 mmap 随机读取。
@@ -311,14 +311,30 @@ params       24,146,162
 推理目标     TensorRT INT8（C=256，1.37–1.41× vs FP16）
 当前自对弈   FP16 PyTorch（INT8 engine 待接入 server）
 训练 batch   64
-自对弈       32 workers / 4 NN servers / max_batch 16
+自对弈       128 workers / 1 NN server / max_batch 128
 搜索         每手 visits ~ 350±250，decay=2.0 偏向低访问
 局数         1000 局/轮
 数据          data/sgfs 为 SGF collection；shard 在数据盘
 状态          iteration 0 进行中
 ```
 
-当前 4 个 NN server 进程共享 GPU；b20c256 端到端约 2k evals/s，单轮 1000 局需要数小时。TensorRT INT8 engine 已构建并通过精度/吞吐验证，但当前 self-play 仍用 FP16 生成数据。
+当前 1 个 NN server、batch≈100–128；b20c256 端到端约 3.5k evals/s，单轮 1000 局需要数小时。TensorRT INT8 engine 已构建并通过精度/吞吐验证，但当前 self-play 仍用 FP16 生成数据。
+
+### 线程数 benchmark（b20c256，9×9，120±40 visits）
+
+同一套 C++ 搜索，每个 worker 只跑 1 局，wall time 包含启动：
+
+| workers | servers | max_batch | games/s |
+|---:|---:|---:|---:|
+| 32 | 4 | 16 | 0.122 |
+| 64 | 4 | 16 | 0.144 |
+| 128 | 4 | 16 | 0.140 |
+| 64 | 2 | 32 | 0.194 |
+| 128 | 2 | 64 | 0.200 |
+| 96 | 1 | 96 | 0.220 |
+| **128** | **1** | **128** | **0.237** |
+
+结论：**128 workers + 1 server + batch128 最优**，比原来的 32×4 约快 1.9×。原始数据见 [benchmarks/bench_threads.csv](benchmarks/bench_threads.csv)。
 
 ### 6.1 9×9 课程学习（历史）
 

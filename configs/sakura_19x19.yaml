@@ -52,9 +52,9 @@ search:
 
 selfplay:
   games: 1000
-  workers: 32
-  nn_servers: 4
-  max_batch: 16
+  workers: 128
+  nn_servers: 1
+  max_batch: 128
   batch_timeout_ms: 1.0
   shard_samples: 4000
   sgf_games_per_file: 100
