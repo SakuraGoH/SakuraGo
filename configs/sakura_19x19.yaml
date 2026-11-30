@@ -17,13 +17,13 @@ net:
   planes: 15
   globals: 14
   input_size: 19
-  blocks: 20
-  channels: 256
-  pool_channels: 64
-  head_channels: 64
-  value_channels: 96
+  blocks: 6
+  channels: 96
+  pool_channels: 32
+  head_channels: 32
+  value_channels: 48
   groups: 8
-  gp_blocks: [2, 4, 6, 8, 10, 12, 14, 16, 18]
+  gp_blocks: [2, 4]
   score_bins: 201
 
 search:
@@ -77,9 +77,9 @@ selfplay:
   handicap_max: 9
 
 train:
-  batch_size: 64
+  batch_size: 256
   grad_accum: 1
-  lr: 0.0002
+  lr: 0.001
   weight_decay: 0.00003
   warmup_steps: 500
   steps: 3000
@@ -96,7 +96,7 @@ train:
   augment: true
   log_every: 50
   ckpt_every: 500
-  max_lr: 0.0002
+  max_lr: 0.001
   min_lr: 0.0001
 
 gate:

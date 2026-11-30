@@ -1,7 +1,7 @@
 # SakuraGo Test Report
 
 日期：2026-11-30  
-代码版本：本地 `main`（b20c256，FP16 训练 / TensorRT INT8 推理目标）  
+代码版本：本地 `main`（b6c96，FP16 训练；b20c256/INT8 保留为架构基准）  
 许可证：MIT
 
 ## 1. 环境
@@ -73,7 +73,7 @@ python scripts/validate_sgf.py "runs/sakura19/data/sgfs/it00001/*.sgf" 3
 | 自对弈吞吐 | 14.8–16.6k evals/s |
 
 第二轮 5000 局 + 训练 + 门控（50%，未晋升）也完整跑通。  
-这些是 b6c96 的历史基线，不是当前 b20c256 的棋力结果。
+这些是早期 b6c96 基线；当前已回到 b6c96 重新训练，先证明可学习性。
 
 ## 5. TensorRT FP16 / INT8 benchmark
 
@@ -122,7 +122,7 @@ score MAE         0.185
 | 自对弈 | 96 workers / 1 server / batch128 |
 | 状态 | iteration 0 运行中 |
 
-b20c256；搜索 每手 visits 350±250，decay=2，按访问量加权；1 server 端到端约 3.5k evals/s；单轮 1000 局需要数小时。TensorRT INT8 engine 已构建（C=256 预计 1.37–1.41×），但当前 self-play 仍用 FP16 生成数据。19×19 5000 evals×10 的 evals/s benchmark 最优为 96 workers / 1 server（steady 3569 evals/s；128 为 3529；160 为 2355）。当前没有 b20c256 的门控/棋力结论。
+b6c96（1,081,794 参数）；搜索 每手 visits 350±250，decay=2，按访问量加权；1 server 端到端约 16k evals/s；单轮 1000 局需要数小时。TensorRT INT8 engine 已构建（C=256 预计 1.37–1.41×），但当前 self-play 仍用 FP16 生成数据。19×19 5000 evals×10 的 evals/s benchmark 最优为 96 workers / 1 server（steady 3569 evals/s；128 为 3529；160 为 2355）。当前没有 b20c256 的门控/棋力结论。
 
 ## 7. 复现命令
 

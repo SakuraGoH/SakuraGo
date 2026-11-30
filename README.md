@@ -2,7 +2,7 @@
 
 SakuraGo 是一个从零实现的、以 **INT8 推理（TensorRT）**、**FP16 训练/回退** 和 **高效自对弈搜索** 为核心的围棋 AlphaZero 式训练系统。它借鉴 KataGo 的公开思想与工程经验，但不使用任何外部围棋 AI 的权重或人类棋谱：网络从随机初始化开始，通过“自对弈 → 数据落盘 → 打乱采样 → 训练 → 门控 → 迭代”闭环持续变强。
 
-当前目标网络为 **b20c256**（20 个残差块、256 通道，约 24.1M 参数），从**随机初始化**开始训练；早期 b6c96（6 块、96 通道）的实验结果保留在“当前结果”中作为基线。支持 **9×9 到 19×19 的任意矩形棋盘**（如 9×13、13×9、19×9，最小 9×9）；训练时随机化棋盘尺寸、贴目、ko/数子/征税/自杀/button/friendly-pass 规则和让子棋，并保存 SGF collection。
+当前目标网络为 **b6c96**（6 个残差块、96 通道，约 1.08M 参数），从**随机初始化**开始训练；b20c256 的线程/INT8 实测保留在“当前结果”中作为架构基准。支持 **9×9 到 19×19 的任意矩形棋盘**（如 9×13、13×9、19×9，最小 9×9）；训练时随机化棋盘尺寸、贴目、ko/数子/征税/自杀/button/friendly-pass 规则和让子棋，并保存 SGF collection。
 
 b20c256 的 C=256 是 INT8 的收益区间：TensorRT INT8 实测比 FP16 快约 **1.37–1.41×**；早期 b6c96（C=96）INT8 没有收益，因此不作为部署目标。当前自对弈数据生成仍使用 FP16 PyTorch，INT8 engine 已构建并通过精度/吞吐验证，接入 NN server 是下一步。
 
@@ -300,17 +300,17 @@ handicap_max: 3
 
 ## 6. 当前结果
 
-### 6.0 当前 b20c256（2026-11-30 起）
+### 6.0 当前 b6c96（2026-11-30 起）
 
 ```text
-blocks       20
-channels     256
-params       24,146,162
+blocks       6
+channels     96
+params       1,081,794
 初始化       随机
 训练精度     FP16（autocast，FP32 master）
-推理目标     TensorRT INT8（C=256，1.37–1.41× vs FP16）
-当前自对弈   FP16 PyTorch（INT8 engine 待接入 server）
-训练 batch   64
+推理目标     TensorRT INT8（b20c256 基准；b6c96 不划算）
+当前自对弈   FP16 PyTorch
+训练 batch   256
 自对弈       96 workers / 1 NN server / max_batch 128
 搜索         每手 visits ~ 350±250，decay=2.0 偏向低访问
 局数         1000 局/轮
@@ -318,9 +318,9 @@ params       24,146,162
 状态          iteration 0 进行中
 ```
 
-当前 1 个 NN server、batch≈90–96；b20c256 端到端约 3.5k evals/s，单轮 1000 局需要数小时。TensorRT INT8 engine 已构建并通过精度/吞吐验证，但当前 self-play 仍用 FP16 生成数据。
+当前 1 个 NN server、batch≈90–96；b6c96 端到端实测约 **16k evals/s**，1000 局预计约 1 小时。目标是先跑通“随机初始化 → 自对弈 → 训练 → 门控晋升”的可证明学习闭环。
 
-### 线程数 benchmark（b20c256，9×9，120±40 visits）
+### 附：b20c256 线程 benchmark（历史）
 
 同一套 C++ 搜索，每个 worker 只跑 1 局，wall time 包含启动：
 
@@ -336,7 +336,22 @@ params       24,146,162
 
 结论：**games/s 口径下 128 workers + 1 server + batch128 最优**，比 32×4 约快 1.9×。原始数据见 [benchmarks/bench_threads.csv](benchmarks/bench_threads.csv)。
 
-### Evals/s benchmark（b20c256，19×19，5000 evals × 10 trials）
+### b6c96 evals/s benchmark（19×19，10000 evals × 10 trials）
+
+每个配置 10 轮，每轮 10000 次 NN 评估；steady 去掉第一轮预热：
+
+| workers | steady evals/s |
+|---:|---:|
+| 64 | 8265 |
+| **96** | **8425** |
+| 128 | 7679 |
+| 160 | 7208 |
+| 192 | 7716 |
+| 256 | 4583 |
+
+结论：**b6c96 的最优并发仍是 96 workers + 1 server / max_batch 128**；64 很接近，128 以上开始下降，256 明显过订。1000 局/轮的训练配置已切到 96。
+
+### 附：b20c256 evals/s benchmark（历史）
 
 用真实 19×19 输入、1 个 NN server，每个配置做 10 轮，每轮正好 5000 次 NN 评估；表中 steady 为去掉第一轮预热后的平均：
 
