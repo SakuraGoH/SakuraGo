@@ -52,7 +52,7 @@ search:
 
 selfplay:
   games: 1000
-  workers: 128
+  workers: 96
   nn_servers: 1
   max_batch: 128
   batch_timeout_ms: 1.0
