@@ -442,28 +442,46 @@ def run_selfplay(
     result_q = ctx.Queue()
     stop_evt = ctx.Event()
     n_servers = max(1, min(int(cfg["selfplay"].get("nn_servers", 1)), workers))
-    per_server = (workers + n_servers - 1) // n_servers
-    batches = []
-    for _ in range(n_servers):
-        n = min(per_server, workers - len(batches) * per_server)
-        batches.append(SharedBatch(ctx, n, int(cfg["net"]["planes"]),
-                                   int(cfg["net"]["globals"]), int(cfg["net"]["input_size"])))
+    engine = cfg["selfplay"].get("trt_engine") or None
+    engine_paths = [engine] if engine and os.path.exists(engine) else None
+    if engine_paths:
+        # One shared request pool; multiple C++ server processes claim slots atomically.
+        batches = [SharedBatch(ctx, workers, int(cfg["net"]["planes"]),
+                               int(cfg["net"]["globals"]), int(cfg["net"]["input_size"]))]
+    else:
+        per_server = (workers + n_servers - 1) // n_servers
+        batches = []
+        for _ in range(n_servers):
+            n = min(per_server, workers - len(batches) * per_server)
+            batches.append(SharedBatch(ctx, n, int(cfg["net"]["planes"]),
+                                       int(cfg["net"]["globals"]), int(cfg["net"]["input_size"])))
     for gid in range(remaining):
         game_q.put(gid)
 
     servers = []
     max_batch = int(cfg["selfplay"]["max_batch"])
     for batch in batches:
-        servers.append(ctx.Process(
-            target=inference_server_main,
-            args=(
-                batch, [os.path.abspath(model_path)],
-                min(max_batch, batch.workers),
-                float(cfg["selfplay"]["batch_timeout_ms"]) / 1000.0,
-                device, stop_evt, cfg,
-            ),
-            daemon=True,
-        ))
+        repeats = n_servers if engine_paths else 1
+        for _ in range(repeats):
+            servers.append(ctx.Process(
+                target=inference_server_main,
+                args=(
+                    batch, [os.path.abspath(model_path)],
+                    max(1, min(max_batch, batch.workers) // repeats) if engine_paths else min(max_batch, batch.workers),
+                    float(cfg["selfplay"]["batch_timeout_ms"]) / 1000.0,
+                    device, stop_evt, cfg, engine_paths,
+                ),
+                daemon=True,
+            ))
+    for s in servers:
+        s.start()
+    if engine_paths:
+        deadline = time.time() + 180.0
+        while time.time() < deadline and not all(b.engine_ready.value == 1 for b in batches):
+            if not any(s.is_alive() for s in servers):
+                break
+            time.sleep(1.0)
+        time.sleep(10.0)
     writer = ctx.Process(
         target=writer_main,
         args=(sample_q, data_dir, int(cfg["selfplay"]["shard_samples"]), iteration, result_q),
@@ -486,8 +504,6 @@ def run_selfplay(
             ))
 
     t0 = time.time()
-    for s in servers:
-        s.start()
     writer.start()
     sgf_writer.start()
     for p in procs:
@@ -526,6 +542,8 @@ def run_selfplay(
         except queue.Empty:
             wres = {"shards": [], "samples": 0}
     finally:
+        for b in batches:
+            b.stop.value = 1
         stop_evt.set()
         for s in servers:
             s.join(timeout=30)

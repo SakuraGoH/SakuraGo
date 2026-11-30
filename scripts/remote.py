@@ -31,7 +31,7 @@ def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else "hostname"
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    client.connect(c["host"], port=c["port"], username=c["user"], password=c["password"], timeout=30)
+    client.connect(c["host"], port=c["port"], username=c["user"], password=c["password"], timeout=30, banner_timeout=180, auth_timeout=180)
     stdin, stdout, stderr = client.exec_command(cmd, timeout=600)
     out = stdout.read().decode("utf-8", "replace")
     err = stderr.read().decode("utf-8", "replace")

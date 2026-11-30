@@ -415,7 +415,7 @@ public:
         glob_ = reinterpret_cast<float*>(glob_ptr);
         logits_ = reinterpret_cast<float*>(logits_ptr);
         value_ptr_ = reinterpret_cast<float*>(value_ptr);
-        ready_ = reinterpret_cast<int*>(ready_ptr);
+        ready_ = reinterpret_cast<volatile int*>(ready_ptr);
         model_ = reinterpret_cast<int*>(model_ptr);
         wid_ = wid;
         native_ = feat_ && glob_ && logits_ && value_ptr_ && ready_;
@@ -578,7 +578,7 @@ private:
             encode(node.board, p, glob_ + (size_t)wid_ * 14);
             if (model_) model_[wid_] = model_id_;
             ready_[wid_] = 1;
-            while (ready_[wid_] == 1) {
+            while (ready_[wid_] != 2) {
                 std::this_thread::sleep_for(std::chrono::microseconds(20));
             }
             if (ready_[wid_] < 0) throw std::runtime_error("inference server stopped");
@@ -894,7 +894,7 @@ private:
     float* glob_ = nullptr;
     float* logits_ = nullptr;
     float* value_ptr_ = nullptr;
-    int* ready_ = nullptr;
+    volatile int* ready_ = nullptr;
     int* model_ = nullptr;
     int wid_ = 0;
     int model_id_ = 0;

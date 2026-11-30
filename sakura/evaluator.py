@@ -49,6 +49,8 @@ class SharedBatch:
         self.rid = ctx.RawArray("i", workers)
         self.model_id = ctx.RawArray("i", workers)
         self.pending = ctx.Value("i", 0, lock=True)
+        self.stop = ctx.RawValue("i", 0)
+        self.engine_ready = ctx.RawValue("i", 0)
         self._make_views()
 
     def _make_views(self) -> None:
@@ -57,6 +59,7 @@ class SharedBatch:
         self.glob_np = np.frombuffer(self.glob, dtype=np.float32).reshape(w, self.globals)
         self.logits_np = np.frombuffer(self.logits, dtype=np.float32).reshape(w, self.n_logits)
         self.value_np = np.frombuffer(self.value, dtype=np.float32)
+        self.ready_np = np.frombuffer(self.ready, dtype=np.intc)
 
     def addresses(self):
         ready = np.frombuffer(self.ready, dtype=np.intc)
@@ -188,7 +191,20 @@ def inference_server_main(
     device: str,
     stop_evt,
     cfg: dict | None = None,
+    engine_paths: list[str] | None = None,
 ):
+    try:
+        with open("/root/autodl-tmp/srv_debug.txt", "a") as f:
+            f.write(f"start pid={os.getpid()} engine={engine_paths}\n")
+    except Exception:
+        pass
+    if engine_paths:
+        print(f"[srv] engine branch {engine_paths} pid={os.getpid()}", flush=True)
+        from .trt_cpp import run_server
+        print("[srv] extension imported", flush=True)
+        batch.stop.value = 0
+        run_server(engine_paths[0], batch, min(max_batch, batch.workers), timeout)
+        return
     torch.set_num_threads(2)
     try:
         os.nice(-10)
@@ -196,7 +212,13 @@ def inference_server_main(
         pass
     models = []
     runners = []
-    for path in model_paths:
+    for mid, path in enumerate(model_paths):
+        eng = engine_paths[mid] if engine_paths else None
+        if eng:
+            from .trt_runner import TRTRunner
+            models.append(None)
+            runners.append(TRTRunner(eng, max_batch))
+            continue
         model, mcfg = load_model(path, device=device, cfg=cfg)
         models.append(model)
         buckets = [b for b in (8, 16, 32, 64, 96, 128, 256) if b <= max_batch]
@@ -217,7 +239,7 @@ def inference_server_main(
         first_seen = None
         while not stop_evt.is_set():
             now = time.monotonic()
-            ready_idxs = [i for i in range(workers) if batch.ready[i] == 1]
+            ready_idxs = np.flatnonzero(batch.ready_np[:workers] == 1).tolist()
             if ready_idxs:
                 if first_seen is None:
                     first_seen = now
@@ -254,9 +276,9 @@ def inference_server_main(
                     vals = value_scalar(out).float().cpu().numpy()
             else:
                 logits, vals = result
-            for j, wid in enumerate(items):
-                batch.logits_np[wid] = logits[j]
-                batch.value_np[wid] = vals[j]
+            batch.logits_np[items] = logits
+            batch.value_np[items] = vals
+            for wid in items:
                 batch.ready[wid] = 2
             t_post = time.monotonic()
             acc["collect"] += t_collect - t_loop

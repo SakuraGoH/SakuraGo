@@ -52,6 +52,16 @@ search:
 
 selfplay:
   games: 1000
+
+
+
+
+
+
+
+
+
+
   workers: 96
   nn_servers: 1
   max_batch: 128
@@ -59,7 +69,7 @@ selfplay:
   shard_samples: 4000
   sgf_games_per_file: 100
   max_moves: 722
-  board_sizes: {"19x19": 0.45, "13x13": 0.15, "9x9": 0.15, "13x9": 0.1, "9x13": 0.1, "19x9": 0.05}
+  board_sizes: {"19x19": 1.0}
   komi_mean: 7.0
   komi_std: 1.0
   komi_extreme_prob: 0.05
@@ -106,7 +116,7 @@ gate:
   workers: 32
   temperature: 0.5
   opening_moves: 4
-  board_sizes: {"19x19": 0.4, "13x13": 0.3, "9x9": 0.3}
+  board_sizes: {"19x19": 1.0}
   every: 1
 
 orchestrator:
